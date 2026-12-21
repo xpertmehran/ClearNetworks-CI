@@ -56,7 +56,9 @@ jobs:
 
       - name: Validate Ubuntu installer syntax
         working-directory: source
-        run: bash -n installers/ubuntu/install.sh
+        run: |
+          bash -n installers/ubuntu/install.sh
+          bash -n installers/ubuntu/install-updater.sh
 
       - name: Validate example JSON
         working-directory: source
@@ -109,6 +111,7 @@ jobs:
         run: |
           $files = @(
             'installers/windows/install.ps1',
+            'installers/windows/install-updater.ps1',
             'XrayPanel/backup-tools/run-logged-process.ps1',
             'installers/windows/update-logs.ps1'
           )
