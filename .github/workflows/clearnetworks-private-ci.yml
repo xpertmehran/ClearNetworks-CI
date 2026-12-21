@@ -58,7 +58,11 @@ jobs:
         working-directory: source
         run: |
           bash -n installers/ubuntu/install.sh
-          bash -n installers/ubuntu/install-updater.sh
+          if [[ -f installers/ubuntu/install-updater.sh ]]; then
+            bash -n installers/ubuntu/install-updater.sh
+          else
+            echo "Updater installer is not part of this source ref; skipping optional check."
+          fi
 
       - name: Validate example JSON
         working-directory: source
@@ -116,6 +120,10 @@ jobs:
             'installers/windows/update-logs.ps1'
           )
           foreach ($file in $files) {
+            if (-not (Test-Path -LiteralPath $file)) {
+              Write-Host "Optional file not present in this source ref; skipping: $file"
+              continue
+            }
             $tokens = $null
             $errors = $null
             [System.Management.Automation.Language.Parser]::ParseFile(
