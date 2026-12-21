@@ -1,15 +1,13 @@
 name: ClearNetworks private source CI
 
 on:
-  push:
-    branches: ["main"]
   workflow_dispatch:
     inputs:
       source_ref:
         description: "Private ClearNetworks branch, tag, or commit SHA to test"
         required: true
         type: string
-        default: "fix/auto-updater-test-syntax"
+        default: "feature/panel-access-tls-tailscale-options"
   schedule:
     - cron: "17 3 * * *"
 
