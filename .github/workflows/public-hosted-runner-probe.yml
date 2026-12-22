@@ -1,0 +1,17 @@
+name: Public hosted runner allocation probe
+
+on:
+  push:
+    branches:
+      - diagnostic/public-hosted-runner-probe
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  probe:
+    name: Minimal public hosted runner probe
+    runs-on: ubuntu-latest
+    steps:
+      - name: Confirm runner allocation
+        run: echo "PUBLIC_HOSTED_RUNNER_ALLOCATED"
