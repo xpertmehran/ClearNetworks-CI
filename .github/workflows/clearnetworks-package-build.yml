@@ -1,0 +1,82 @@
+name: ClearNetworks updater package build (unsigned)
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: "Exact private ClearNetworks source branch, tag, or commit SHA"
+        required: true
+        type: string
+        default: "9aa3f0db5b945042b6429518d8a51d8dc2d20c11"
+      version:
+        description: "Testing version without leading v"
+        required: true
+        type: string
+        default: "0.1.5-test"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clearnetworks-package-build-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux
+            role: master
+          - os: ubuntu-latest
+            platform: linux
+            role: worker
+          - os: windows-2022
+            platform: windows
+            role: master
+          - os: windows-2022
+            platform: windows
+            role: worker
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout exact private source
+        uses: actions/checkout@v4
+        with:
+          repository: Clearnetworks/ClearNetworks
+          ref: ${{ inputs.source_ref }}
+          token: ${{ secrets.CLEARNETWORKS_SOURCE_READ_TOKEN }}
+          path: source
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build role/platform package (no tests rerun)
+        working-directory: source
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          case "$VERSION" in
+            *-test*|*-beta*|*-rc*) CHANNEL=testing ;;
+            *) echo "Refusing non-testing version in this workflow"; exit 1 ;;
+          esac
+          mkdir -p dist
+          python XrayPanel/tools/clearnetworks_update.py pack \
+            --source-panel XrayPanel \
+            --output "dist/clearnetworks-${{ matrix.role }}-${{ matrix.platform }}.zip" \
+            --version "$VERSION" \
+            --channel "$CHANNEL" \
+            --role "${{ matrix.role }}"
+
+      - name: Upload unsigned package for controlled signing
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-updater-${{ matrix.role }}-${{ matrix.platform }}
+          path: source/dist/clearnetworks-${{ matrix.role }}-${{ matrix.platform }}.zip
+          if-no-files-found: error
+          retention-days: 1
