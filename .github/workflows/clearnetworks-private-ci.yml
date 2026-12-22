@@ -1,13 +1,16 @@
 name: ClearNetworks private source CI
 
 on:
+  push:
+    branches:
+      - ci/test-pr38
   workflow_dispatch:
     inputs:
       source_ref:
         description: "Private ClearNetworks branch, tag, or commit SHA to test"
         required: true
         type: string
-        default: "feature/panel-access-tls-tailscale-options"
+        default: "df9dfb67e1088bc8b5404553f041e3be1fa8e501"
   schedule:
     - cron: "17 3 * * *"
 
@@ -30,7 +33,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Clearnetworks/ClearNetworks
-          ref: ${{ github.event.inputs.source_ref || 'feature/panel-access-tls-tailscale-options' }}
+          ref: ${{ github.event.inputs.source_ref || 'df9dfb67e1088bc8b5404553f041e3be1fa8e501' }}
           token: ${{ secrets.CLEARNETWORKS_SOURCE_READ_TOKEN }}
           path: source
           persist-credentials: false
