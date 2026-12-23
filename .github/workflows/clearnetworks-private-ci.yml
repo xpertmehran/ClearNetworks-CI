@@ -1,7 +1,7 @@
 name: ClearNetworks private source CI
 # Windows and Linux must validate the same private source revision.
 # Keep this public workflow independently triggerable for private-source regression checks.
-# 2026-12-24: include Gateway release queue panel visibility and database context regression checks.
+# 2026-12-24: verify release queue cancellation when a Gateway subscription is reactivated.
 
 on:
   workflow_dispatch:
