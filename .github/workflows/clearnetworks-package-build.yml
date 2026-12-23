@@ -7,12 +7,12 @@ on:
         description: "Exact private ClearNetworks source branch, tag, or commit SHA"
         required: true
         type: string
-        default: "b06be9ee09456d60466f9f0784e8319aa6a5af21"
+        default: "38b01beb81d9ddd098134a9c26bdcb22c6ff5383"
       version:
         description: "Testing version without leading v"
         required: true
         type: string
-        default: "0.1.5-test"
+        default: "0.1.6-test"
 
 permissions:
   contents: read
@@ -66,11 +66,11 @@ jobs:
             *) echo "Refusing non-testing version in this workflow"; exit 1 ;;
           esac
           mkdir -p dist
-          python XrayPanel/tools/clearnetworks_update.py pack \
-            --source-panel XrayPanel \
-            --output "dist/clearnetworks-${{ matrix.role }}-${{ matrix.platform }}.zip" \
-            --version "$VERSION" \
-            --channel "$CHANNEL" \
+          python XrayPanel/tools/clearnetworks_update.py pack \\
+            --source-panel XrayPanel \\
+            --output "dist/clearnetworks-${{ matrix.role }}-${{ matrix.platform }}.zip" \\
+            --version "$VERSION" \\
+            --channel "$CHANNEL" \\
             --role "${{ matrix.role }}"
 
       - name: Upload unsigned package for controlled signing
