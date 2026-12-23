@@ -1,4 +1,5 @@
 name: ClearNetworks private source CI
+# Windows and Linux must validate the same private source revision.
 
 on:
   workflow_dispatch:
@@ -89,7 +90,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Clearnetworks/ClearNetworks
-          ref: ${{ github.event.inputs.source_ref || 'feature/panel-access-tls-tailscale-options' }}
+          ref: ${{ github.event.inputs.source_ref || 'feature/shared-destination-capacity' }}
           token: ${{ secrets.CLEARNETWORKS_SOURCE_READ_TOKEN }}
           path: source
           persist-credentials: false
