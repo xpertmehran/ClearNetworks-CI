@@ -1,5 +1,6 @@
 name: ClearNetworks private source CI
 # Windows and Linux must validate the same private source revision.
+# Keep this public workflow independently triggerable for private-source regression checks.
 
 on:
   workflow_dispatch:
