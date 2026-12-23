@@ -1,7 +1,7 @@
 name: ClearNetworks private source CI
 # Windows and Linux must validate the same private source revision.
 # Keep this public workflow independently triggerable for private-source regression checks.
-# 2026-12-24: validate Master-managed Worker routing controls, authenticated proxy and durable local operations.
+# 2026-12-24: include the final Master-to-Worker operation-status timeout and error handling fix.
 
 on:
   workflow_dispatch:
