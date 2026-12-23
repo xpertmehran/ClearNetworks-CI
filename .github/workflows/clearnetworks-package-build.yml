@@ -7,7 +7,7 @@ on:
         description: "Exact private ClearNetworks source branch, tag, or commit SHA"
         required: true
         type: string
-        default: "9aa3f0db5b945042b6429518d8a51d8dc2d20c11"
+        default: "b06be9ee09456d60466f9f0784e8319aa6a5af21"
       version:
         description: "Testing version without leading v"
         required: true
