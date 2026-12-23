@@ -7,12 +7,12 @@ on:
         description: "Exact private ClearNetworks source branch, tag, or commit SHA"
         required: true
         type: string
-        default: "38b01beb81d9ddd098134a9c26bdcb22c6ff5383"
+        default: "744577f9ea2d61ac359cb7c20b5bbdbb87971fac"
       version:
         description: "Testing version without leading v"
         required: true
         type: string
-        default: "0.1.6-test"
+        default: "0.1.7-test"
 
 permissions:
   contents: read
