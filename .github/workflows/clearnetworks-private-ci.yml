@@ -1,7 +1,7 @@
 name: ClearNetworks private source CI
 # Windows and Linux must validate the same private source revision.
 # Keep this public workflow independently triggerable for private-source regression checks.
-# 2026-12-24: verify source-to-destination HTTP capacity integration and test fixture completeness.
+# 2026-12-24: close destination SQLite handles explicitly for Windows integration tests.
 
 on:
   workflow_dispatch:
