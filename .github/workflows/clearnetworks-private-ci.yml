@@ -1,7 +1,7 @@
 name: ClearNetworks private source CI
 # Windows and Linux must validate the same private source revision.
 # Keep this public workflow independently triggerable for private-source regression checks.
-# 2026-12-24: validate latest Gateway recovery flow, key-based operation recovery, and one-hop destination policy.
+# 2026-12-24: final validation of Gateway recovery flow, one-hop policy, and legacy saga DB migration.
 
 on:
   workflow_dispatch:
