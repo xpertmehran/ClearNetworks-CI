@@ -1,7 +1,7 @@
 name: ClearNetworks private source CI
 # Windows and Linux must validate the same private source revision.
 # Keep this public workflow independently triggerable for private-source regression checks.
-# 2026-12-24: validate operator-approved Gateway saga resume, durable operation lookup, and pinned destination mode.
+# 2026-12-24: revalidate latest Gateway resume flow, operation-ID recovery by key, and destination-mode pinning.
 
 on:
   workflow_dispatch:
