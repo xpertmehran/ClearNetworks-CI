@@ -1,7 +1,7 @@
 name: ClearNetworks private source CI
 # Windows and Linux must validate the same private source revision.
 # Keep this public workflow independently triggerable for private-source regression checks.
-# 2026-12-24: rerun Gateway provisioning tests after correcting staged-local-mode assertion.
+# 2026-12-24: validate durable Master Gateway saga journal in the private source.
 
 on:
   workflow_dispatch:
