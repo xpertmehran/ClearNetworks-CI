@@ -1,6 +1,7 @@
 name: ClearNetworks private source CI
 # Windows and Linux must validate the same private source revision.
 # Keep this public workflow independently triggerable for private-source regression checks.
+# 2026-12-24: validate AES-GCM encrypted backup and cross-platform restore changes.
 
 on:
   workflow_dispatch:
