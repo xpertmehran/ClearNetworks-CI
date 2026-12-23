@@ -1,7 +1,7 @@
 name: ClearNetworks private source CI
 # Windows and Linux must validate the same private source revision.
 # Keep this public workflow independently triggerable for private-source regression checks.
-# 2026-12-24: add loopback HTTP simulation for Iran source and Russia destination shared capacity.
+# 2026-12-24: validate isolated destination credentials during two-server loopback capacity simulation.
 
 on:
   workflow_dispatch:
