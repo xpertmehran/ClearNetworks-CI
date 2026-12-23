@@ -1,7 +1,7 @@
 name: ClearNetworks private source CI
 # Windows and Linux must validate the same private source revision.
 # Keep this public workflow independently triggerable for private-source regression checks.
-# 2026-12-24: serialize release enqueue, retry and reactivation against concurrent lifecycle changes.
+# 2026-12-24: add loopback HTTP simulation for Iran source and Russia destination shared capacity.
 
 on:
   workflow_dispatch:
