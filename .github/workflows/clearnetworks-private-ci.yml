@@ -1,7 +1,7 @@
 name: ClearNetworks private source CI
 # Windows and Linux must validate the same private source revision.
 # Keep this public workflow independently triggerable for private-source regression checks.
-# 2026-12-24: validate Master Gateway saga backup/restore inclusion and protected credential bundles.
+# 2026-12-24: revalidate Master Gateway saga backup/restore safeguards and docs.
 
 on:
   workflow_dispatch:
