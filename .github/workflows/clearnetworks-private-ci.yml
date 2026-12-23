@@ -7,7 +7,7 @@ on:
         description: "Private ClearNetworks branch, tag, or commit SHA to test"
         required: true
         type: string
-        default: "5b96267bf35fa5c6e7e9d4c6fc1bc2adf837b581"
+        default: "ebafde9e8ef59225b6955808a79422bc985269f2"
   schedule:
     - cron: "17 3 * * *"
 
