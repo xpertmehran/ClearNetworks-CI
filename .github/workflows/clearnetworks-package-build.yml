@@ -66,11 +66,11 @@ jobs:
             *) echo "Refusing non-testing version in this workflow"; exit 1 ;;
           esac
           mkdir -p dist
-          python XrayPanel/tools/clearnetworks_update.py pack \\
-            --source-panel XrayPanel \\
-            --output "dist/clearnetworks-${{ matrix.role }}-${{ matrix.platform }}.zip" \\
-            --version "$VERSION" \\
-            --channel "$CHANNEL" \\
+          python XrayPanel/tools/clearnetworks_update.py pack \
+            --source-panel XrayPanel \
+            --output "dist/clearnetworks-${{ matrix.role }}-${{ matrix.platform }}.zip" \
+            --version "$VERSION" \
+            --channel "$CHANNEL" \
             --role "${{ matrix.role }}"
 
       - name: Upload unsigned package for controlled signing
