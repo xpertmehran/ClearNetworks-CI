@@ -200,3 +200,5 @@ jobs:
 # Revalidate the latest capability-gated revocation executor and status proxy implementation.
 
 # Confirm revocation capability negotiation and strict cleanup gating on the latest private source head.
+
+# Re-run public regression after isolating the read-only inspection contract from the revocation executor.
