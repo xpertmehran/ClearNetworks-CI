@@ -112,6 +112,21 @@ jobs:
               async with async_playwright() as p:
                   browser = await p.chromium.launch()
                   page = await browser.new_page(viewport={"width": 1440, "height": 1000}, device_scale_factor=1)
+                  # Capture the unauthenticated login screen before creating the preview admin.
+                  login_response = await page.goto(BASE + "/login", wait_until="domcontentloaded", timeout=30000)
+                  if not await page.locator("body.cn-auth-page .cn-auth-card").count():
+                      raise RuntimeError("Login page did not expose the Enterprise authentication card")
+                  if not await page.locator('input[name="password"]').count():
+                      raise RuntimeError("Login page did not expose its password field")
+                  await page.screenshot(path=str(OUT / "auth-login-desktop.png"), full_page=True)
+                  await page.set_viewport_size({"width": 390, "height": 844})
+                  await page.screenshot(path=str(OUT / "auth-login-mobile.png"), full_page=True)
+                  await page.set_viewport_size({"width": 1440, "height": 1000})
+                  results = [
+                      f"auth-login-desktop: HTTP {login_response.status if login_response else 0}; auth-theme=yes; auth-card=yes",
+                      "auth-login-mobile: captured; viewport=390x844",
+                  ]
+
                   # Initialize the fresh preview database through /setup first.
                   # If setup already exists, fall back to /login using the preview-only password.
                   await page.goto(BASE + "/setup", wait_until="domcontentloaded", timeout=30000)
@@ -142,7 +157,6 @@ jobs:
                       ("inbound-draft", "/inbound-draft"),
                       ("config-manager", "/config-manager"),
                   ]
-                  results = []
                   for name, route in routes:
                       response = await page.goto(BASE + route, wait_until="domcontentloaded", timeout=30000)
                       await page.wait_for_timeout(1000)
