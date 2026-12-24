@@ -2,6 +2,7 @@ name: ClearNetworks private source CI
 # Windows and Linux must validate the same private source revision.
 # Keep this public workflow independently triggerable for private-source regression checks.
 # 2026-12-24: rerun after explicit Windows SQLite migration-test connection cleanup.
+# 2026-12-24: validate latest Gateway E2E runbook branch head.
 
 on:
   workflow_dispatch:
