@@ -423,6 +423,11 @@ jobs:
               assert (panel / "version.txt").read_text(encoding="utf-8").strip() == "0.1.7-test"
               assert (panel / "app.py").read_text(encoding="utf-8") == "original-runtime\n"
               assert not journal_path.exists()
+              repeated = updater.recover_interrupted_update(panel)
+              assert repeated["status"] == "no_interrupted_update", repeated
+              assert (panel / "version.txt").read_text(encoding="utf-8").strip() == "0.1.7-test"
+              assert (panel / "app.py").read_text(encoding="utf-8") == "original-runtime\\n"
+              print("PASS: activation recovery is idempotent; second recovery made no changes")
               print("PASS: restart recovery restored prior files after abrupt loss during activation")
 
           # Install normally, then simulate process loss halfway through rollback restoration.
@@ -465,9 +470,112 @@ jobs:
               assert (panel / "version.txt").read_text(encoding="utf-8").strip() == "0.1.7-test"
               assert (panel / "app.py").read_text(encoding="utf-8") == "original-runtime\n"
               assert not journal_path.exists()
+              repeated = updater.recover_interrupted_update(panel)
+              assert repeated["status"] == "no_interrupted_update", repeated
+              assert (panel / "version.txt").read_text(encoding="utf-8").strip() == "0.1.7-test"
+              assert (panel / "app.py").read_text(encoding="utf-8") == "original-runtime\\n"
+              print("PASS: rollback recovery is idempotent; second recovery made no changes")
               print("PASS: restart recovery completed interrupted rollback from its immutable snapshot")
 
           print("PASS: abrupt-loss recovery verified for " +
+                os.environ["PACKAGE_ROLE"] + " / " + os.environ["PACKAGE_PLATFORM"])
+          PY
+
+      - name: Verify corrupt and incomplete journals fail closed without touching live files
+        working-directory: source
+        shell: bash
+        env:
+          PACKAGE_ROLE: ${{ matrix.role }}
+          PACKAGE_PLATFORM: ${{ matrix.platform }}
+        run: |
+          python - <<'PY'
+          import importlib.util
+          import json
+          import os
+          import tempfile
+          from pathlib import Path
+
+          spec = importlib.util.spec_from_file_location(
+              "clearnetworks_update", "XrayPanel/tools/clearnetworks_update.py"
+          )
+          updater = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(updater)
+
+          def run_rejected_journal(label, raw, expected_message):
+              with tempfile.TemporaryDirectory(prefix="cn-updater-bad-journal-") as temp:
+                  root = Path(temp)
+                  panel = root / "panel"
+                  panel.mkdir()
+                  (panel / "version.txt").write_text("live-version-keep\n", encoding="utf-8")
+                  (panel / "app.py").write_text("live-runtime-keep\n", encoding="utf-8")
+                  state = root / "state"
+                  state.mkdir()
+                  journal_path = state / updater.UPDATE_JOURNAL
+                  journal_path.write_text(raw, encoding="utf-8")
+                  try:
+                      with __import__("unittest.mock", fromlist=["patch"]).patch.object(
+                          updater, "_state_dir", return_value=state
+                      ):
+                          updater.recover_interrupted_update(panel)
+                  except updater.UpdateError as exc:
+                      assert expected_message in str(exc), (label, str(exc))
+                  else:
+                      raise SystemExit(f"FAIL: {label} journal was not rejected")
+                  assert journal_path.is_file(), f"{label}: journal was unexpectedly removed"
+                  assert (panel / "version.txt").read_text(encoding="utf-8") == "live-version-keep\n"
+                  assert (panel / "app.py").read_text(encoding="utf-8") == "live-runtime-keep\n"
+                  print(f"PASS: {label} journal rejected; live files and journal preserved")
+
+          run_rejected_journal(
+              "truncated JSON", "{\n  \"schema\": 1,",
+              "journal is unreadable; refusing to touch live files"
+          )
+          run_rejected_journal(
+              "unsupported schema",
+              json.dumps({"schema": 999, "phase": "activating"}),
+              "unsupported schema or phase"
+          )
+          run_rejected_journal(
+              "unknown phase",
+              json.dumps({"schema": 1, "phase": "execute-arbitrary-command"}),
+              "unsupported schema or phase"
+          )
+
+          # A structurally valid but incomplete transaction must not start a potentially mixed runtime.
+          with tempfile.TemporaryDirectory(prefix="cn-updater-missing-snapshot-") as temp:
+              root = Path(temp)
+              panel = root / "panel"
+              panel.mkdir()
+              (panel / "version.txt").write_text("live-version-keep\n", encoding="utf-8")
+              (panel / "app.py").write_text("live-runtime-keep\n", encoding="utf-8")
+              state = root / "state"
+              snapshots = state / "snapshots"
+              snapshots.mkdir(parents=True)
+              missing_snapshot = snapshots / "snapshot-does-not-exist"
+              journal_path = state / updater.UPDATE_JOURNAL
+              journal_path.write_text(json.dumps({
+                  "schema": 1,
+                  "phase": "activating",
+                  "panel_dir": str(panel.resolve()),
+                  "services": [],
+                  "snapshot": str(missing_snapshot.resolve()),
+                  "previous_version": "0.1.7-test",
+                  "target_version": "test-target",
+              }), encoding="utf-8")
+              from unittest.mock import patch
+              try:
+                  with patch.object(updater, "_state_dir", return_value=state):
+                      updater.recover_interrupted_update(panel)
+              except updater.UpdateError as exc:
+                  assert "snapshot is missing" in str(exc), str(exc)
+              else:
+                  raise SystemExit("FAIL: missing snapshot was not rejected")
+              assert journal_path.is_file(), "missing-snapshot journal was unexpectedly removed"
+              assert (panel / "version.txt").read_text(encoding="utf-8") == "live-version-keep\n"
+              assert (panel / "app.py").read_text(encoding="utf-8") == "live-runtime-keep\n"
+              print("PASS: missing snapshot rejected; live files and journal preserved")
+
+          print("PASS: fail-closed journal validation completed for " +
                 os.environ["PACKAGE_ROLE"] + " / " + os.environ["PACKAGE_PLATFORM"])
           PY
 
