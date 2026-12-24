@@ -175,3 +175,4 @@ jobs:
         working-directory: source
         run: bandit -r XrayPanel -ll -ii
 # 2026-12-24: revalidate Pillow 12.3.0 compatibility and dependency audit.
+# 2026-12-24: validate Pillow-free SVG QR dependency remediation.
