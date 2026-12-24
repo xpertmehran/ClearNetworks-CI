@@ -49,6 +49,7 @@ jobs:
           CN_XRAY_CONFIG: ${{ runner.temp }}/clearnetworks-preview/fake-xray/config.json
           CN_PANEL_HOST: 127.0.0.1
           CN_PANEL_PORT: "8765"
+          PYTHONPATH: ${{ github.workspace }}/source/XrayPanel:${{ github.workspace }}
         run: |
           python - <<'PY'
           import os, subprocess, sys, time, urllib.request
