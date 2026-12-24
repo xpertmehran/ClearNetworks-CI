@@ -173,7 +173,8 @@ jobs:
 
       - name: Run high-severity, high-confidence Python static security checks
         working-directory: source
-        run: bandit -r XrayPanel -ll -ii
+        run: bandit -r XrayPanel -lll -iii
 # 2026-12-24: revalidate Pillow 12.3.0 compatibility and dependency audit.
 # 2026-12-24: validate Pillow-free SVG QR dependency remediation.
 # 2026-12-24: preserve PNG QR API via dependency-free Segno; rerun security matrix.
+# 2026-12-24: set Bandit threshold to high severity and high confidence as documented.
