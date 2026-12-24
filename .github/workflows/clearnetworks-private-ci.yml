@@ -3,6 +3,7 @@ name: ClearNetworks private source CI
 # Keep this public workflow independently triggerable for private-source regression checks.
 # 2026-12-24: rerun after explicit Windows SQLite migration-test connection cleanup.
 # 2026-12-24: validate latest Gateway E2E runbook branch head.
+# 2026-12-24: rerun full matrix after patched Pillow and cryptography dependencies.
 
 on:
   workflow_dispatch:
