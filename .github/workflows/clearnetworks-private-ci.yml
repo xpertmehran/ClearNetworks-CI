@@ -188,3 +188,5 @@ jobs:
 # 2026-12-24: validate ordinary ZIP integration-test updates on the Gateway branch.
 
 # 2026-12-24: regression for guarded Gateway credential revocation staging and plain ZIP restore tests.
+
+# 2026-12-24: validate full Gateway revoke staging, authenticated Worker proxy, and ordinary ZIP restore on latest private branch head.
