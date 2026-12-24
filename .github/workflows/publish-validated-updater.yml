@@ -177,7 +177,17 @@ jobs:
               if not signature.is_file():
                   raise SystemExit(f"Missing signature: {signature.name}")
               updater._verify_package_signature(package, signature_path=signature)
-              manifest, payload = updater.inspect_package(package)
+
+              # The production inspector intentionally rejects packages for a
+              # different host OS. Temporarily select the package's target OS
+              # while inspecting each cross-platform release artifact.
+              original_os_name = updater.os.name
+              try:
+                  updater.os.name = "nt" if platform == "windows" else "posix"
+                  manifest, payload = updater.inspect_package(package)
+              finally:
+                  updater.os.name = original_os_name
+
               channel = "testing" if any(x in version for x in ("-test", "-beta", "-rc")) else "stable"
               if (manifest.get("version"), manifest.get("channel"), manifest.get("platform"), manifest.get("role")) != (version, channel, platform, role):
                   raise SystemExit(f"Manifest mismatch: {name}")
