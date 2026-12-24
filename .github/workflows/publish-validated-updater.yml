@@ -7,7 +7,7 @@ on:
         description: "Successful public package-validation run ID"
         required: true
         type: string
-        default: "51624703870"
+        default: "REPLACE_WITH_NEW_VALIDATION_RUN_ID"
       source_ref:
         description: "Exact private ClearNetworks source commit used by validation"
         required: true
@@ -17,7 +17,7 @@ on:
         description: "Testing release tag"
         required: true
         type: string
-        default: "v0.1.8-test"
+        default: "v0.1.10-test"
       signing_key_secret_name:
         description: "Repository Actions secret name containing the Ed25519 PEM private key"
         required: true
@@ -243,7 +243,7 @@ jobs:
             https://github.com/xpertmehran/ClearNetworks-CI/actions/runs/${{ inputs.validation_run_id }}
 
             All four role/platform packages were checked against the production updater parser and pinned Ed25519 trust anchor. Artifact provenance is included.
-          draft: false
+          draft: true
           prerelease: true
           make_latest: false
           files: |
