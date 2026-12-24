@@ -1,0 +1,211 @@
+name: Publish validated ClearNetworks updater release
+
+on:
+  workflow_dispatch:
+    inputs:
+      validation_run_id:
+        description: "Successful public package-validation run ID"
+        required: true
+        type: string
+        default: "51624703870"
+      source_ref:
+        description: "Exact private ClearNetworks source commit used by validation"
+        required: true
+        type: string
+        default: "2846623fac37a54214df1317bb8916995b731c31"
+      release_tag:
+        description: "Testing release tag"
+        required: true
+        type: string
+        default: "v0.1.8-test"
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: publish-clearnetworks-updater-${{ inputs.release_tag }}
+  cancel-in-progress: false
+
+jobs:
+  sign-verify-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate release inputs
+        env:
+          VALIDATION_RUN_ID: ${{ inputs.validation_run_id }}
+          SOURCE_REF: ${{ inputs.source_ref }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          [[ "$VALIDATION_RUN_ID" =~ ^[0-9]+$ ]] || { echo "Invalid validation run ID"; exit 1; }
+          [[ "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]] || { echo "source_ref must be a full commit SHA"; exit 1; }
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]] || { echo "Invalid release tag"; exit 1; }
+          [[ "$RELEASE_TAG" == *-test* || "$RELEASE_TAG" == *-beta* || "$RELEASE_TAG" == *-rc* ]] || { echo "This publisher only permits testing/pre-release tags"; exit 1; }
+
+      - name: Download artifacts from the already-validated public CI run
+        uses: actions/download-artifact@v4
+        with:
+          pattern: validated-updater-*
+          path: dist
+          merge-multiple: true
+          github-token: ${{ github.token }}
+          repository: xpertmehran/ClearNetworks-CI
+          run-id: ${{ inputs.validation_run_id }}
+
+      - name: Checkout the exact private source revision
+        uses: actions/checkout@v4
+        with:
+          repository: Clearnetworks/ClearNetworks
+          ref: ${{ inputs.source_ref }}
+          token: ${{ secrets.CLEARNETWORKS_SOURCE_READ_TOKEN }}
+          path: source
+          persist-credentials: false
+
+      - name: Install signing and verification dependency
+        run: python -m pip install "cryptography==50.0.0"
+
+      - name: Verify artifact provenance and sign with the pinned release key
+        working-directory: source
+        env:
+          CN_UPDATER_SIGNING_PRIVATE_KEY: ${{ secrets.CN_UPDATER_SIGNING_PRIVATE_KEY }}
+          SOURCE_REF: ${{ inputs.source_ref }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          python - <<'PY'
+          import base64
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          from cryptography.hazmat.primitives import serialization
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+          root = Path("../dist")
+          expected = {
+              "clearnetworks-master-linux.zip": ("linux", "master"),
+              "clearnetworks-master-windows.zip": ("windows", "master"),
+              "clearnetworks-worker-linux.zip": ("linux", "worker"),
+              "clearnetworks-worker-windows.zip": ("windows", "worker"),
+          }
+          pem = os.environ.get("CN_UPDATER_SIGNING_PRIVATE_KEY", "")
+          if not pem:
+              raise SystemExit("CN_UPDATER_SIGNING_PRIVATE_KEY is required; refusing unsigned release")
+          key = serialization.load_pem_private_key(pem.encode("ascii"), password=None)
+          if not isinstance(key, Ed25519PrivateKey):
+              raise SystemExit("Release signing key must be Ed25519")
+          public_der = key.public_key().public_bytes(
+              serialization.Encoding.DER,
+              serialization.PublicFormat.SubjectPublicKeyInfo,
+          )
+          key_id = hashlib.sha256(public_der).hexdigest()[:16]
+          if key_id != "e3bca605d211b187":
+              raise SystemExit("Signing key does not match the updater's pinned trust anchor")
+
+          packages = sorted(root.glob("*.zip"))
+          if {p.name for p in packages} != set(expected):
+              raise SystemExit("Expected exactly the four validated role/platform packages")
+
+          for name, (platform, role) in expected.items():
+              provenance_path = root / f"ci-provenance-{role}-{platform}.json"
+              if not provenance_path.is_file():
+                  raise SystemExit(f"Missing CI provenance: {provenance_path.name}")
+              provenance = json.loads(provenance_path.read_text(encoding="utf-8"))
+              if provenance.get("source_ref") != os.environ["SOURCE_REF"]:
+                  raise SystemExit(f"Source SHA mismatch in {provenance_path.name}")
+              if provenance.get("release_tag") != os.environ["RELEASE_TAG"]:
+                  raise SystemExit(f"Release tag mismatch in {provenance_path.name}")
+              if provenance.get("role") != role or provenance.get("platform") != platform:
+                  raise SystemExit(f"Role/platform mismatch in {provenance_path.name}")
+
+              package = root / name
+              if not package.is_file() or package.stat().st_size == 0:
+                  raise SystemExit(f"Missing or empty package: {name}")
+              signature = key.sign(hashlib.sha256(package.read_bytes()).digest())
+              envelope = {
+                  "schema": 1,
+                  "algorithm": "Ed25519",
+                  "key_id": key_id,
+                  "signed_content": "sha256",
+                  "signature": base64.b64encode(signature).decode("ascii"),
+              }
+              package.with_suffix(package.suffix + ".sig").write_text(
+                  json.dumps(envelope, separators=(",", ":")) + "\n",
+                  encoding="utf-8",
+              )
+          print("PASS: all four artifacts match the requested source SHA and testing tag; signatures created")
+          PY
+
+      - name: Verify signatures, manifests, and tamper rejection with the production updater
+        working-directory: source
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import sys
+          import tempfile
+          import zipfile
+          from pathlib import Path
+
+          sys.path.insert(0, str(Path("XrayPanel/tools").resolve()))
+          import clearnetworks_update as updater
+
+          root = Path("../dist")
+          expected = {
+              "clearnetworks-master-linux.zip": ("linux", "master"),
+              "clearnetworks-master-windows.zip": ("windows", "master"),
+              "clearnetworks-worker-linux.zip": ("linux", "worker"),
+              "clearnetworks-worker-windows.zip": ("windows", "worker"),
+          }
+          version = os.environ["RELEASE_TAG"].removeprefix("v")
+          for name, (platform, role) in expected.items():
+              package = root / name
+              signature = package.with_suffix(package.suffix + ".sig")
+              if not signature.is_file():
+                  raise SystemExit(f"Missing signature: {signature.name}")
+              updater._verify_package_signature(package, signature_path=signature)
+              manifest, payload = updater.inspect_package(package)
+              channel = "testing" if any(x in version for x in ("-test", "-beta", "-rc")) else "stable"
+              if (manifest.get("version"), manifest.get("channel"), manifest.get("platform"), manifest.get("role")) != (version, channel, platform, role):
+                  raise SystemExit(f"Manifest mismatch: {name}")
+              if not payload:
+                  raise SystemExit(f"Empty package payload: {name}")
+              with tempfile.TemporaryDirectory() as temp:
+                  tampered = Path(temp) / name
+                  data = bytearray(package.read_bytes())
+                  data[len(data) // 2] ^= 1
+                  tampered.write_bytes(data)
+                  try:
+                      updater._verify_package_signature(tampered, signature_path=signature)
+                  except updater.UpdateError:
+                      pass
+                  else:
+                      raise SystemExit(f"Tampered package accepted: {name}")
+              print(f"PASS: {name}; signature valid; tampering rejected; manifest correct")
+          print("SUCCESS: four release packages verified against the production pinned trust anchor")
+          PY
+
+      - name: Publish signed assets to the private updater release
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: Clearnetworks/ClearNetworks
+          token: ${{ secrets.CLEARNETWORKS_RELEASE_WRITE_TOKEN }}
+          tag_name: ${{ inputs.release_tag }}
+          target_commitish: ${{ inputs.source_ref }}
+          name: ClearNetworks ${{ inputs.release_tag }}
+          body: |
+            Signed testing release built from private source commit ${{ inputs.source_ref }}.
+
+            Packages were built and validated in public CI run:
+            https://github.com/xpertmehran/ClearNetworks-CI/actions/runs/${{ inputs.validation_run_id }}
+
+            All four role/platform packages were checked against the production updater parser and pinned Ed25519 trust anchor. Artifact provenance is included.
+          draft: false
+          prerelease: true
+          make_latest: false
+          files: |
+            dist/*.zip
+            dist/*.zip.sig
+            dist/ci-provenance-*.json
+          fail_on_unmatched_files: true
