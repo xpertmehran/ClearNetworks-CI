@@ -395,20 +395,14 @@ jobs:
               root = Path(temp)
               panel = prepare_panel(root)
               state = root / "state"
-              original_write = updater._write_atomic_from_file
-              writes = {"count": 0}
-              def crash_during_activation(target, source, mode=None):
-                  original_write(target, source, mode)
-                  try:
-                      target.relative_to(panel)
-                  except ValueError:
-                      return
-                  writes["count"] += 1
-                  if writes["count"] == 1:
-                      raise SimulatedPowerLoss("simulated process termination during activation")
+              original_write_journal = updater._write_journal
+              def crash_after_activation_journal(journal):
+                  original_write_journal(journal)
+                  if journal.get("phase") == "activating":
+                      raise SimulatedPowerLoss("simulated process termination after durable activation journal")
               with patch.object(updater, "_state_dir", return_value=state), \
                    patch.object(updater, "_verify_runtime_health", return_value={"sandbox": True}), \
-                   patch.object(updater, "_write_atomic_from_file", side_effect=crash_during_activation):
+                   patch.object(updater, "_write_journal", side_effect=crash_after_activation_journal):
                   with ExitStack() as stack:
                       for item in common:
                           stack.enter_context(item)
@@ -444,19 +438,13 @@ jobs:
                       installed = updater.apply_package(package, panel, signature=signature)
                       assert installed["status"] == "updated", installed
 
-              original_write = updater._write_atomic_from_file
-              writes = {"count": 0}
-              def crash_during_rollback_restore(target, source, mode=None):
-                  original_write(target, source, mode)
-                  try:
-                      target.relative_to(panel)
-                  except ValueError:
-                      return
-                  writes["count"] += 1
-                  if writes["count"] == 1:
-                      raise SimulatedPowerLoss("simulated process termination during rollback restore")
+              original_write_journal = updater._write_journal
+              def crash_after_rollback_journal(journal):
+                  original_write_journal(journal)
+                  if journal.get("phase") == "rollback_restoring":
+                      raise SimulatedPowerLoss("simulated process termination after durable rollback journal")
               with patch.object(updater, "_state_dir", return_value=state), \
-                   patch.object(updater, "_write_atomic_from_file", side_effect=crash_during_rollback_restore):
+                   patch.object(updater, "_write_journal", side_effect=crash_after_rollback_journal):
                   with ExitStack() as stack:
                       for item in common:
                           stack.enter_context(item)
