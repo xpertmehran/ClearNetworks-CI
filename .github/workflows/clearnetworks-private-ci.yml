@@ -198,3 +198,5 @@ jobs:
 # Validate the Master revocation executor, destination Xray-state evidence endpoint, and UI controls.
 
 # Revalidate the latest capability-gated revocation executor and status proxy implementation.
+
+# Confirm revocation capability negotiation and strict cleanup gating on the latest private source head.
