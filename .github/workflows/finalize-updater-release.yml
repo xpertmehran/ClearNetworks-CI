@@ -64,7 +64,13 @@ jobs:
                   detail = exc.read().decode("utf-8", "replace")
                   raise SystemExit(f"GitHub API {method} failed ({exc.code}): {detail[:500]}")
 
-          release = api(f"/releases/tags/{tag}")
+          # Enumerate releases instead of the tag shortcut: the publisher action
+          # resolves existing draft releases from the releases collection.
+          release_list = api("/releases?per_page=100")
+          matches = [item for item in release_list if item.get("tag_name") == tag and item.get("draft") is True]
+          if len(matches) != 1:
+              raise SystemExit(f"Expected exactly one draft for {tag}; found {len(matches)}. Refusing to publish.")
+          release = matches[0]
           expected = {
               "clearnetworks-master-linux.zip",
               "clearnetworks-master-linux.zip.sig",
