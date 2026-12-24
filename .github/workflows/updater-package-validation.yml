@@ -581,6 +581,45 @@ jobs:
                 os.environ["PACKAGE_ROLE"] + " / " + os.environ["PACKAGE_PLATFORM"])
           PY
 
+      - name: Verify ordinary ZIP backup policy and legacy restore compatibility
+        working-directory: source
+        shell: bash
+        run: |
+          python - <<'PY'
+          import ast
+          import os
+          import tempfile
+          import zipfile
+          from pathlib import Path
+
+          backup_path = Path("XrayPanel/backup-tools/backup.py")
+          source = backup_path.read_text(encoding="utf-8")
+          tree = ast.parse(source, filename=str(backup_path))
+          assert "backup_encryption" not in source, "new backup writer must not encrypt archives"
+          assert "ClearNetworks-Backups-Plain" in source, "plain Google Drive destination missing"
+          assert "ClearNetworks-*.zip" in source, "ZIP retention pattern missing"
+          assert ".cnbackup" not in source, "new backup writer must not create encrypted legacy files"
+
+          namespace = {}
+          exec(compile(tree, str(backup_path), "exec"), namespace)
+          with tempfile.TemporaryDirectory(prefix="cn-plain-backup-ci-") as temp:
+              root = Path(temp)
+              stage = root / "stage"
+              (stage / "XrayPanel").mkdir(parents=True)
+              (stage / "Xray").mkdir()
+              (stage / "XrayPanel" / "runtime.txt").write_text("runtime-secret-placeholder", encoding="utf-8")
+              archive = root / "ClearNetworks-test.zip"
+              namespace["_make_archive"](stage, archive)
+              with zipfile.ZipFile(archive) as check:
+                  assert check.testzip() is None
+                  assert "XrayPanel/runtime.txt" in check.namelist()
+              assert archive.read_bytes().startswith(b"PK"), "backup is not a plain ZIP archive"
+          restore_source = Path("XrayPanel/backup-tools/restore.py").read_text(encoding="utf-8")
+          assert 'if archive.suffix.lower() == ".cnbackup":' in restore_source
+          assert "decrypt_file(archive, decrypted, load_key(args.key_file))" in restore_source
+          print("PASS: new backups are ordinary ZIPs in the Plain remote; legacy .cnbackup restore remains supported")
+          PY
+
       - name: Upload validated package
         uses: actions/upload-artifact@v4
         with:
