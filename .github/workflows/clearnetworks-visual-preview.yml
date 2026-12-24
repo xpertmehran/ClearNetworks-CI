@@ -145,10 +145,17 @@ jobs:
                   results = []
                   for name, route in routes:
                       response = await page.goto(BASE + route, wait_until="domcontentloaded", timeout=30000)
-                      await page.wait_for_selector(".cn-sidebar", timeout=10000)
-                      await page.wait_for_timeout(500)
+                      await page.wait_for_timeout(1000)
                       status = response.status if response else 0
                       final_url = page.url
+                      shell_count = await page.locator(".cn-sidebar").count()
+                      body_text = (await page.locator("body").inner_text())[:4000] if await page.locator("body").count() else "<NO BODY>"
+                      (OUT / f"{name}-diagnostic.txt").write_text(
+                          f"requested={BASE + route}\\nstatus={status}\\nfinal_url={final_url}\\nshell_count={shell_count}\\n"
+                          f"title={await page.title()}\\nbody_text={body_text}\\nhtml={(await page.content())[:10000]}\\n",
+                          encoding="utf-8"
+                      )
+                      await page.screenshot(path=str(OUT / f"{name}-diagnostic.png"), full_page=True)
                       if status != 200 or final_url != BASE + route:
                           raise RuntimeError(f"{name}: expected HTTP 200 at {BASE + route}, got {status} at {final_url}")
                       is_interior = route != "/"
