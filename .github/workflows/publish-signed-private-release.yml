@@ -1,4 +1,4 @@
-name: Publish signed ClearNetworks release from public CI artifacts
+name: Stage public CI packages and dispatch private signing
 
 on:
   workflow_dispatch:
@@ -6,24 +6,33 @@ on:
       successful_public_ci_run_id:
         description: "Successful updater-package-validation run ID in this repository"
         required: true
+        default: "51661294217"
         type: string
       release_tag:
         description: "Release tag, e.g. v0.1.11-test"
         required: true
+        default: "v0.1.11-test"
         type: string
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/publish-signed-private-release.yml"
 
 permissions:
   actions: read
   contents: read
 
 jobs:
-  publish:
+  stage-and-dispatch:
+    name: Stage validated packages and trigger private signing
     runs-on: ubuntu-latest
     steps:
       - name: Validate the selected public CI run
         env:
           GH_TOKEN: ${{ github.token }}
-          PUBLIC_RUN_ID: ${{ inputs.successful_public_ci_run_id }}
+          PUBLIC_RUN_ID: ${{ inputs.successful_public_ci_run_id || '51661294217' }}
+          RELEASE_TAG: ${{ inputs.release_tag || 'v0.1.11-test' }}
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -43,7 +52,7 @@ jobs:
               raise SystemExit("Selected run was not manually dispatched")
           if run.get("name") != "ClearNetworks updater package validation":
               raise SystemExit("Selected run is not updater-package-validation")
-          print("PASS: selected public CI run is successful and is the expected workflow")
+          print("PASS: selected public CI run is successful")
           PY
 
       - name: Download the four validated packages and provenance files
@@ -54,42 +63,65 @@ jobs:
           merge-multiple: true
           github-token: ${{ github.token }}
           repository: xpertmehran/ClearNetworks-CI
-          run-id: ${{ inputs.successful_public_ci_run_id }}
+          run-id: ${{ inputs.successful_public_ci_run_id || '51661294217' }}
 
-      - name: Verify all four provenance records and resolve exact source commit
+      - name: Verify provenance and package manifests
         id: provenance
         env:
-          PUBLIC_RUN_ID: ${{ inputs.successful_public_ci_run_id }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
+          PUBLIC_RUN_ID: ${{ inputs.successful_public_ci_run_id || '51661294217' }}
+          RELEASE_TAG: ${{ inputs.release_tag || 'v0.1.11-test' }}
         run: |
+          set -euo pipefail
           python - <<'PY'
-          import json, os
+          import json, os, zipfile
           from pathlib import Path
           root = Path("dist")
-          files = list(root.glob("ci-provenance-*.json"))
-          if len(files) != 4:
-              raise SystemExit(f"Expected 4 provenance files, found {len(files)}")
-          records = [json.loads(p.read_text(encoding="utf-8")) for p in files]
+          expected_packages = {
+              "clearnetworks-master-linux.zip",
+              "clearnetworks-master-windows.zip",
+              "clearnetworks-worker-linux.zip",
+              "clearnetworks-worker-windows.zip",
+          }
+          expected_provenance = {
+              "ci-provenance-master-linux.json",
+              "ci-provenance-master-windows.json",
+              "ci-provenance-worker-linux.json",
+              "ci-provenance-worker-windows.json",
+          }
+          packages = {p.name for p in root.glob("*.zip")}
+          provenance_files = {p.name for p in root.glob("ci-provenance-*.json")}
+          if packages != expected_packages:
+              raise SystemExit(f"Unexpected package set: {sorted(packages)}")
+          if provenance_files != expected_provenance:
+              raise SystemExit(f"Unexpected provenance set: {sorted(provenance_files)}")
+          for package in sorted(root.glob("*.zip")):
+              if package.stat().st_size <= 0:
+                  raise SystemExit(f"Empty package: {package.name}")
+              with zipfile.ZipFile(package) as archive:
+                  bad = archive.testzip()
+                  if bad:
+                      raise SystemExit(f"Corrupt ZIP member in {package.name}: {bad}")
+          records = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(root.glob("ci-provenance-*.json"))]
           expected = {("master","linux"),("master","windows"),("worker","linux"),("worker","windows")}
           if {(r.get("role"),r.get("platform")) for r in records} != expected:
-              raise SystemExit("Provenance role/platform set is incomplete or unexpected")
+              raise SystemExit("Provenance role/platform set is incomplete")
           shas = {r.get("source_sha") for r in records}
           if len(shas) != 1 or not next(iter(shas)):
               raise SystemExit("Provenance records do not share one source commit")
           for r in records:
               if r.get("repository","").lower() != "clearnetworks/clearnetworks":
-                  raise SystemExit("Provenance references an unexpected source repository")
+                  raise SystemExit("Unexpected source repository in provenance")
               if str(r.get("public_ci_run_id")) != os.environ["PUBLIC_RUN_ID"]:
-                  raise SystemExit("Provenance run ID does not match the selected public CI run")
+                  raise SystemExit("Public CI run ID mismatch in provenance")
               if r.get("release_tag") != os.environ["RELEASE_TAG"]:
-                  raise SystemExit("Provenance release tag mismatch")
+                  raise SystemExit("Release tag mismatch in provenance")
           sha = next(iter(shas))
-          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-              out.write(f"source_sha={sha}\n")
-          print(f"PASS: four provenance records point to {sha}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"source_sha={sha}\n")
+          print(f"PASS: four package archives and provenance records; source commit {sha}")
           PY
 
-      - name: Check out the exact private source commit
+      - name: Check out the exact private source commit and verify package manifests
         uses: actions/checkout@v4
         with:
           repository: Clearnetworks/ClearNetworks
@@ -98,9 +130,9 @@ jobs:
           path: source
           persist-credentials: false
 
-      - name: Verify package manifests with the production updater parser
+      - name: Verify packages with the production updater parser
         env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_TAG: ${{ inputs.release_tag || 'v0.1.11-test' }}
         run: |
           python -m pip install -r source/requirements-panel.txt
           python - <<'PY'
@@ -120,8 +152,6 @@ jobs:
           }
           for filename, pair in expected.items():
               package = Path("dist") / filename
-              if not package.is_file() or package.stat().st_size == 0:
-                  raise SystemExit(f"Missing or empty package: {filename}")
               manifest, payload = updater.inspect_package(package)
               if (manifest.get("version"),manifest.get("channel"),manifest.get("role"),manifest.get("platform")) != (version,channel,*pair):
                   raise SystemExit(f"Manifest mismatch: {filename}: {manifest}")
@@ -130,52 +160,31 @@ jobs:
               print(f"PASS: {filename}")
           PY
 
-      - name: Sign all four packages with the protected Ed25519 key
-        env:
-          CN_UPDATER_SIGNING_PRIVATE_KEY: ${{ secrets.CN_UPDATER_SIGNING_PRIVATE_KEY }}
-        run: |
-          python -m pip install "cryptography==50.0.0"
-          python - <<'PY'
-          import base64, hashlib, json, os
-          from pathlib import Path
-          from cryptography.hazmat.primitives import serialization
-          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-          pem = os.environ.get("CN_UPDATER_SIGNING_PRIVATE_KEY", "")
-          if not pem:
-              raise SystemExit("Missing CN_UPDATER_SIGNING_PRIVATE_KEY secret")
-          key = serialization.load_pem_private_key(pem.encode("ascii"), password=None)
-          if not isinstance(key, Ed25519PrivateKey):
-              raise SystemExit("Signing key must be Ed25519")
-          der = key.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
-          key_id = hashlib.sha256(der).hexdigest()[:16]
-          if key_id != "e3bca605d211b187":
-              raise SystemExit("Signing key does not match the updater's pinned public key")
-          packages = sorted(Path("dist").glob("clearnetworks-*.zip"))
-          if len(packages) != 4:
-              raise SystemExit(f"Expected 4 packages, found {len(packages)}")
-          for package in packages:
-              signature = {
-                  "schema": 1, "algorithm": "Ed25519", "key_id": key_id,
-                  "signed_content": "sha256",
-                  "signature": base64.b64encode(key.sign(hashlib.sha256(package.read_bytes()).digest())).decode("ascii")
-              }
-              package.with_suffix(package.suffix + ".sig").write_text(
-                  json.dumps(signature, separators=(",",":")) + "\n", encoding="utf-8")
-          print("PASS: four package signatures created with the pinned Ed25519 key")
-          PY
-
-      - name: Create a draft release in the private source repository
+      - name: Stage the eight unsigned assets in a private draft release
         uses: softprops/action-gh-release@v2
         with:
           repository: Clearnetworks/ClearNetworks
           token: ${{ secrets.CLEARNETWORKS_RELEASE_TOKEN }}
-          tag_name: ${{ inputs.release_tag }}
+          tag_name: ${{ inputs.release_tag || 'v0.1.11-test' }}
           target_commitish: ${{ steps.provenance.outputs.source_sha }}
-          name: ClearNetworks ${{ inputs.release_tag }}
+          name: ClearNetworks ${{ inputs.release_tag || 'v0.1.11-test' }}
           draft: true
-          prerelease: ${{ contains(inputs.release_tag, '-test') || contains(inputs.release_tag, '-beta') || contains(inputs.release_tag, '-rc') }}
+          prerelease: true
           generate_release_notes: true
           files: |
             dist/clearnetworks-*.zip
-            dist/clearnetworks-*.zip.sig
             dist/ci-provenance-*.json
+
+      - name: Dispatch the private signing-only workflow
+        env:
+          GH_TOKEN: ${{ secrets.CLEARNETWORKS_RELEASE_TOKEN }}
+          PUBLIC_RUN_ID: ${{ inputs.successful_public_ci_run_id || '51661294217' }}
+          RELEASE_TAG: ${{ inputs.release_tag || 'v0.1.11-test' }}
+        run: |
+          set -euo pipefail
+          gh api --method POST \
+            repos/Clearnetworks/ClearNetworks/actions/workflows/auto-updater-release.yml/dispatches \
+            -f ref=main \
+            -f "inputs[successful_public_ci_run_id]=$PUBLIC_RUN_ID" \
+            -f "inputs[release_tag]=$RELEASE_TAG"
+          echo "Private signing workflow dispatched after the unsigned draft was staged."
