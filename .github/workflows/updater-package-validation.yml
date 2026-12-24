@@ -588,3 +588,116 @@ jobs:
           path: source/dist/clearnetworks-${{ matrix.role }}-${{ matrix.platform }}.zip
           if-no-files-found: error
           retention-days: 3
+
+      - name: Verify snapshot path confinement and integrity before any live restore
+        working-directory: source
+        shell: bash
+        env:
+          PACKAGE_ROLE: ${{ matrix.role }}
+          PACKAGE_PLATFORM: ${{ matrix.platform }}
+        run: |
+          python - <<'PY'
+          import hashlib
+          import importlib.util
+          import json
+          import os
+          import tempfile
+          from pathlib import Path
+          from unittest.mock import patch
+
+          spec = importlib.util.spec_from_file_location(
+              "clearnetworks_update", "XrayPanel/tools/clearnetworks_update.py"
+          )
+          updater = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(updater)
+
+          def fixture(root, *, backup_bytes=b"snapshot-original\\n", expected_hash=None):
+              panel = root / "panel"
+              panel.mkdir()
+              (panel / "app.py").write_bytes(b"live-runtime-must-survive\\n")
+              state = root / "state"
+              snapshot = state / "snapshots" / "test-snapshot"
+              backup = snapshot / "files" / "app.py"
+              backup.parent.mkdir(parents=True)
+              backup.write_bytes(backup_bytes)
+              digest = expected_hash or hashlib.sha256(backup_bytes).hexdigest()
+              metadata = {
+                  "schema": 1,
+                  "files": [{
+                      "path": "app.py", "existed": True, "mode": 0o644,
+                      "backup": "files/app.py", "sha256": digest
+                  }]
+              }
+              (snapshot / "snapshot.json").write_text(json.dumps(metadata), encoding="utf-8")
+              return panel, state, snapshot, backup
+
+          def rejected_restore(label, mutate, expected):
+              with tempfile.TemporaryDirectory(prefix="cn-snapshot-security-") as temp:
+                  root = Path(temp)
+                  panel, state, snapshot, backup = fixture(root)
+                  mutate(root, panel, state, snapshot, backup)
+                  try:
+                      with patch.object(updater, "_state_dir", return_value=state):
+                          updater._restore_snapshot(panel, snapshot)
+                  except updater.UpdateError as exc:
+                      assert expected in str(exc), (label, str(exc))
+                  else:
+                      raise SystemExit(f"SECURITY FAILURE: {label} was accepted")
+                  assert (panel / "app.py").read_bytes() == b"live-runtime-must-survive\\n", label
+                  print(f"PASS: {label} rejected before live files changed")
+
+          rejected_restore(
+              "tampered snapshot payload",
+              lambda root, panel, state, snapshot, backup: backup.write_bytes(b"attacker-modified\\n"),
+              "integrity check failed"
+          )
+
+          def outside_backup(root, panel, state, snapshot, backup):
+              metadata_path = snapshot / "snapshot.json"
+              metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+              metadata["files"][0]["backup"] = "../outside.py"
+              metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+          rejected_restore("snapshot backup path traversal", outside_backup, "unexpected backup path")
+
+          def unsafe_record_path(root, panel, state, snapshot, backup):
+              metadata_path = snapshot / "snapshot.json"
+              metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+              metadata["files"][0]["path"] = "../outside.py"
+              metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+          rejected_restore("live target path traversal", unsafe_record_path, "Unsafe update path")
+
+          def linked_backup(root, panel, state, snapshot, backup):
+              outside = root / "outside-secret.txt"
+              outside.write_bytes(b"outside")
+              backup.unlink()
+              try:
+                  backup.symlink_to(outside)
+              except (OSError, NotImplementedError) as exc:
+                  raise RuntimeError(f"symlink unavailable: {exc}")
+          try:
+              rejected_restore("symlinked snapshot backup", linked_backup, "symbolic link")
+          except RuntimeError as exc:
+              if "symlink unavailable" in str(exc):
+                  print("SKIP: symlink creation unavailable on this runner")
+              else:
+                  raise
+
+          # A journal must not redirect recovery outside the direct snapshots directory.
+          with tempfile.TemporaryDirectory(prefix="cn-snapshot-journal-path-") as temp:
+              root = Path(temp)
+              state = root / "state"
+              (state / "snapshots").mkdir(parents=True)
+              outside = root / "outside-snapshot"
+              outside.mkdir()
+              try:
+                  with patch.object(updater, "_state_dir", return_value=state):
+                      updater._journal_snapshot_path(outside)
+              except updater.UpdateError as exc:
+                  assert "outside the protected snapshot directory" in str(exc), str(exc)
+              else:
+                  raise SystemExit("SECURITY FAILURE: external journal snapshot path accepted")
+              print("PASS: journal snapshot path outside protected storage rejected")
+
+          print("PASS: snapshot integrity and path confinement verified for " +
+                os.environ["PACKAGE_ROLE"] + " / " + os.environ["PACKAGE_PLATFORM"])
+          PY
