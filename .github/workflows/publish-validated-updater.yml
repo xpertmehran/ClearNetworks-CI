@@ -178,21 +178,41 @@ jobs:
                   raise SystemExit(f"Missing signature: {signature.name}")
               updater._verify_package_signature(package, signature_path=signature)
 
-              # The production inspector intentionally rejects packages for a
-              # different host OS. Temporarily select the package's target OS
-              # while inspecting each cross-platform release artifact.
-              original_os_name = updater.os.name
-              try:
-                  updater.os.name = "nt" if platform == "windows" else "posix"
-                  manifest, payload = updater.inspect_package(package)
-              finally:
-                  updater.os.name = original_os_name
-
-              channel = "testing" if any(x in version for x in ("-test", "-beta", "-rc")) else "stable"
-              if (manifest.get("version"), manifest.get("channel"), manifest.get("platform"), manifest.get("role")) != (version, channel, platform, role):
-                  raise SystemExit(f"Manifest mismatch: {name}")
-              if not payload:
-                  raise SystemExit(f"Empty package payload: {name}")
+              # Inspect the cross-platform ZIP without invoking the updater's
+              # host-specific Path implementation. Verify every declared
+              # payload hash and reject unsafe, duplicate, or undeclared files.
+              import hashlib
+              from pathlib import PurePosixPath
+              with zipfile.ZipFile(package) as archive:
+                  infos = archive.infolist()
+                  names = [item.filename for item in infos]
+                  if len(names) != len(set(names)):
+                      raise SystemExit(f"Duplicate ZIP entries: {name}")
+                  if "manifest.json" not in names:
+                      raise SystemExit(f"Missing manifest: {name}")
+                  manifest = json.loads(archive.read("manifest.json").decode("utf-8-sig"))
+                  channel = "testing" if any(x in version for x in ("-test", "-beta", "-rc")) else "stable"
+                  if (manifest.get("version"), manifest.get("channel"), manifest.get("platform"), manifest.get("role")) != (version, channel, platform, role):
+                      raise SystemExit(f"Manifest mismatch: {name}")
+                  entries = manifest.get("files")
+                  if not isinstance(entries, list) or not entries:
+                      raise SystemExit(f"Empty package manifest: {name}")
+                  declared = set()
+                  for entry in entries:
+                      rel = PurePosixPath(str(entry.get("path", "")).replace("\\\\", "/"))
+                      key = rel.as_posix()
+                      if rel.is_absolute() or any(part in ("", ".", "..") for part in rel.parts) or key in declared:
+                          raise SystemExit(f"Unsafe or duplicate manifest path in {name}: {key}")
+                      declared.add(key)
+                      member = "payload/" + key
+                      if member not in names:
+                          raise SystemExit(f"Missing payload member in {name}: {key}")
+                      actual = hashlib.sha256(archive.read(member)).hexdigest()
+                      if actual != str(entry.get("sha256", "")).lower():
+                          raise SystemExit(f"Payload hash mismatch in {name}: {key}")
+                  actual_payload = {n[len("payload/"):] for n in names if n.startswith("payload/")}
+                  if actual_payload != declared:
+                      raise SystemExit(f"Undeclared or missing payload members: {name}")
               with tempfile.TemporaryDirectory() as temp:
                   tampered = Path(temp) / name
                   data = bytearray(package.read_bytes())
