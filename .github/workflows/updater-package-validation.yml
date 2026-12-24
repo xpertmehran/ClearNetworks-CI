@@ -399,6 +399,10 @@ jobs:
               writes = {"count": 0}
               def crash_during_activation(target, source, mode=None):
                   original_write(target, source, mode)
+                  try:
+                      target.relative_to(panel)
+                  except ValueError:
+                      return
                   writes["count"] += 1
                   if writes["count"] == 1:
                       raise SimulatedPowerLoss("simulated process termination during activation")
@@ -444,6 +448,10 @@ jobs:
               writes = {"count": 0}
               def crash_during_rollback_restore(target, source, mode=None):
                   original_write(target, source, mode)
+                  try:
+                      target.relative_to(panel)
+                  except ValueError:
+                      return
                   writes["count"] += 1
                   if writes["count"] == 1:
                       raise SimulatedPowerLoss("simulated process termination during rollback restore")
