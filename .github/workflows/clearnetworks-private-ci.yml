@@ -192,3 +192,5 @@ jobs:
 # 2026-12-24: validate full Gateway revoke staging, authenticated Worker proxy, and ordinary ZIP restore on latest private branch head.
 
 # 2026-12-24: test durable Gateway revocation journal and startup interruption recovery.
+
+# Revalidate Windows SQLite journal handle cleanup after explicit connection close.
