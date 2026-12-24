@@ -196,3 +196,5 @@ jobs:
 # Revalidate Windows SQLite journal handle cleanup after explicit connection close.
 
 # Validate the Master revocation executor, destination Xray-state evidence endpoint, and UI controls.
+
+# Revalidate the latest capability-gated revocation executor and status proxy implementation.
