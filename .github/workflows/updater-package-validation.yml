@@ -1,0 +1,124 @@
+name: ClearNetworks updater package validation
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: "Private ClearNetworks branch, tag, or commit SHA to package"
+        required: true
+        type: string
+        default: "feature/shared-destination-capacity"
+      release_tag:
+        description: "Version label used in package metadata, e.g. v0.1.8-test"
+        required: true
+        type: string
+        default: "v0.1.8-test"
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/updater-package-validation.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: updater-package-validation-${{ github.event.inputs.source_ref || 'workflow-change' }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ${{ matrix.role }} / ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux
+            role: master
+          - os: ubuntu-latest
+            platform: linux
+            role: worker
+          - os: windows-2022
+            platform: windows
+            role: master
+          - os: windows-2022
+            platform: windows
+            role: worker
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout ClearNetworks source for public CI validation
+        uses: actions/checkout@v4
+        with:
+          repository: Clearnetworks/ClearNetworks
+          ref: ${{ inputs.source_ref || 'feature/shared-destination-capacity' }}
+          token: ${{ secrets.CLEARNETWORKS_SOURCE_READ_TOKEN }}
+          path: source
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install package build dependencies
+        working-directory: source
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-panel.txt
+
+      - name: Build updater package
+        working-directory: source
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || 'v0.1.8-test' }}
+          PACKAGE_ROLE: ${{ matrix.role }}
+          PACKAGE_PLATFORM: ${{ matrix.platform }}
+        run: |
+          VERSION="${RELEASE_TAG#v}"
+          if [[ "$VERSION" == *-rc* || "$VERSION" == *-beta* || "$VERSION" == *-test* ]]; then
+            CHANNEL=testing
+          else
+            CHANNEL=stable
+          fi
+          mkdir -p dist
+          python XrayPanel/tools/clearnetworks_update.py pack \
+            --source-panel XrayPanel \
+            --output "dist/clearnetworks-${PACKAGE_ROLE}-${PACKAGE_PLATFORM}.zip" \
+            --version "$VERSION" \
+            --channel "$CHANNEL" \
+            --role "$PACKAGE_ROLE"
+
+      - name: Verify package archive integrity
+        working-directory: source
+        shell: bash
+        env:
+          PACKAGE_ROLE: ${{ matrix.role }}
+          PACKAGE_PLATFORM: ${{ matrix.platform }}
+        run: |
+          python - <<'PY'
+          import os
+          import zipfile
+          from pathlib import Path
+
+          package = Path("dist") / f"clearnetworks-{os.environ['PACKAGE_ROLE']}-{os.environ['PACKAGE_PLATFORM']}.zip"
+          if not package.is_file() or package.stat().st_size == 0:
+              raise SystemExit(f"Package missing or empty: {package}")
+          with zipfile.ZipFile(package) as archive:
+              bad_member = archive.testzip()
+              if bad_member:
+                  raise SystemExit(f"Corrupt ZIP member: {bad_member}")
+              members = archive.namelist()
+              if not members:
+                  raise SystemExit("Package archive is empty")
+              print(f"OK: {package} ({package.stat().st_size} bytes, {len(members)} entries)")
+          PY
+
+      - name: Upload validated package
+        uses: actions/upload-artifact@v4
+        with:
+          name: validated-updater-${{ matrix.role }}-${{ matrix.platform }}
+          path: source/dist/clearnetworks-${{ matrix.role }}-${{ matrix.platform }}.zip
+          if-no-files-found: error
+          retention-days: 3
