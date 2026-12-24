@@ -569,7 +569,7 @@ jobs:
                   with patch.object(updater, "_state_dir", return_value=state):
                       updater.recover_interrupted_update(panel)
               except updater.UpdateError as exc:
-                  assert "snapshot is missing" in str(exc), str(exc)
+                  assert "snapshot directory is missing" in str(exc), str(exc)
               else:
                   raise SystemExit("FAIL: missing snapshot was not rejected")
               assert journal_path.is_file(), "missing-snapshot journal was unexpectedly removed"
