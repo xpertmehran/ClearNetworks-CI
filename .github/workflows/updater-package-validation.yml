@@ -620,11 +620,45 @@ jobs:
           print("PASS: new backups are ordinary ZIPs in the Plain remote; legacy .cnbackup restore remains supported")
           PY
 
-      - name: Upload validated package
+      - name: Record package provenance
+        working-directory: source
+        shell: bash
+        env:
+          SOURCE_REF: ${{ inputs.source_ref || 'feature/shared-destination-capacity' }}
+          RELEASE_TAG: ${{ inputs.release_tag || 'v0.1.8-test' }}
+          PACKAGE_ROLE: ${{ matrix.role }}
+          PACKAGE_PLATFORM: ${{ matrix.platform }}
+        run: |
+          python - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          source_sha = subprocess.check_output(
+              ["git", "rev-parse", "HEAD"], text=True
+          ).strip()
+          provenance = {
+              "schema": 1,
+              "repository": "Clearnetworks/ClearNetworks",
+              "source_ref": os.environ["SOURCE_REF"],
+              "source_sha": source_sha,
+              "release_tag": os.environ["RELEASE_TAG"],
+              "role": os.environ["PACKAGE_ROLE"],
+              "platform": os.environ["PACKAGE_PLATFORM"],
+              "public_ci_run_id": os.environ["GITHUB_RUN_ID"],
+          }
+          path = Path("dist") / (
+              f"ci-provenance-{provenance['role']}-{provenance['platform']}.json"
+          )
+          path.write_text(json.dumps(provenance, indent=2) + "\\n", encoding="utf-8")
+          print(json.dumps(provenance, indent=2))
+          PY
+
+      - name: Upload validated package and provenance
         uses: actions/upload-artifact@v4
         with:
           name: validated-updater-${{ matrix.role }}-${{ matrix.platform }}
-          path: source/dist/clearnetworks-${{ matrix.role }}-${{ matrix.platform }}.zip
+          path: |
+            source/dist/clearnetworks-${{ matrix.role }}-${{ matrix.platform }}.zip
+            source/dist/ci-provenance-${{ matrix.role }}-${{ matrix.platform }}.json
           if-no-files-found: error
           retention-days: 3
 
