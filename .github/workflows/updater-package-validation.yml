@@ -390,7 +390,7 @@ jobs:
 
           from contextlib import ExitStack
 
-          # Simulate hard process loss after one live file has been replaced during activation.
+          # Simulate process loss immediately after the durable activation phase is journaled, before payload activation.
           with tempfile.TemporaryDirectory(prefix="cn-updater-crash-activation-") as temp:
               root = Path(temp)
               panel = prepare_panel(root)
@@ -423,14 +423,15 @@ jobs:
               assert (panel / "version.txt").read_text(encoding="utf-8").strip() == "0.1.7-test"
               assert (panel / "app.py").read_text(encoding="utf-8") == "original-runtime\n"
               assert not journal_path.exists()
-              repeated = updater.recover_interrupted_update(panel)
+              with patch.object(updater, "_state_dir", return_value=state):
+                  repeated = updater.recover_interrupted_update(panel)
               assert repeated["status"] == "no_interrupted_update", repeated
               assert (panel / "version.txt").read_text(encoding="utf-8").strip() == "0.1.7-test"
               assert (panel / "app.py").read_text(encoding="utf-8") == "original-runtime\\n"
               print("PASS: activation recovery is idempotent; second recovery made no changes")
-              print("PASS: restart recovery restored prior files after abrupt loss during activation")
+              print("PASS: restart recovery restored prior files after loss at the activation journal boundary")
 
-          # Install normally, then simulate process loss halfway through rollback restoration.
+          # Install normally, then simulate process loss immediately after the rollback-restoring phase is journaled.
           with tempfile.TemporaryDirectory(prefix="cn-updater-crash-rollback-") as temp:
               root = Path(temp)
               panel = prepare_panel(root)
@@ -475,7 +476,7 @@ jobs:
               assert (panel / "version.txt").read_text(encoding="utf-8").strip() == "0.1.7-test"
               assert (panel / "app.py").read_text(encoding="utf-8") == "original-runtime\\n"
               print("PASS: rollback recovery is idempotent; second recovery made no changes")
-              print("PASS: restart recovery completed interrupted rollback from its immutable snapshot")
+              print("PASS: restart recovery completed rollback after loss at the rollback journal boundary")
 
           print("PASS: abrupt-loss recovery verified for " +
                 os.environ["PACKAGE_ROLE"] + " / " + os.environ["PACKAGE_PLATFORM"])
