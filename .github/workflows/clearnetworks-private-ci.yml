@@ -202,3 +202,5 @@ jobs:
 # Confirm revocation capability negotiation and strict cleanup gating on the latest private source head.
 
 # Re-run public regression after isolating the read-only inspection contract from the revocation executor.
+
+# Add contract coverage for the full Master Gateway revocation ordering and evidence gates.
