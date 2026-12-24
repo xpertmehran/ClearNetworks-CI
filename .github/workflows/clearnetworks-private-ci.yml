@@ -180,3 +180,4 @@ jobs:
 # 2026-12-24: set Bandit threshold to high severity and high confidence as documented.
 # 2026-12-24: correct PNG signature assertion after Segno migration; rerun full matrix.
 # 2026-12-24: rerun public validation after release-signing cryptography pin update.
+# 2026-12-24: rerun after aligning both release workflows with audited cryptography.
