@@ -560,7 +560,7 @@ jobs:
                   "phase": "activating",
                   "panel_dir": str(panel.resolve()),
                   "services": [],
-                  "snapshot": str(missing_snapshot.resolve()),
+                  "snapshot": str(missing_snapshot),
                   "previous_version": "0.1.7-test",
                   "target_version": "test-target",
               }), encoding="utf-8")
