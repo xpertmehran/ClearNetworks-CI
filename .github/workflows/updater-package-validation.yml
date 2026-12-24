@@ -205,6 +205,122 @@ jobs:
                   raise SystemExit("SECURITY FAILURE: modified archive was accepted")
           PY
 
+      - name: Exercise transactional install, failed-health restore, and manual rollback in an isolated sandbox
+        working-directory: source
+        shell: bash
+        env:
+          PACKAGE_ROLE: ${{ matrix.role }}
+          PACKAGE_PLATFORM: ${{ matrix.platform }}
+        run: |
+          python - <<'PY'
+          import base64
+          import hashlib
+          import importlib.util
+          import json
+          import os
+          import tempfile
+          from pathlib import Path
+          from unittest.mock import patch
+          from cryptography.hazmat.primitives import serialization
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+          spec = importlib.util.spec_from_file_location(
+              "clearnetworks_update", "XrayPanel/tools/clearnetworks_update.py"
+          )
+          updater = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(updater)
+
+          package = Path("dist") / f"clearnetworks-{os.environ['PACKAGE_ROLE']}-{os.environ['PACKAGE_PLATFORM']}.zip"
+          private_key = Ed25519PrivateKey.generate()
+          public_pem = private_key.public_key().public_bytes(
+              serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+          ).decode("ascii")
+          key_id = "public-ci-transaction-key"
+          updater.UPDATER_SIGNING_PUBLIC_KEY_PEM = public_pem
+          updater.UPDATER_SIGNING_KEY_ID = key_id
+          digest = hashlib.sha256(package.read_bytes()).digest()
+          signature = json.dumps({
+              "schema": 1,
+              "algorithm": "Ed25519",
+              "key_id": key_id,
+              "signed_content": "sha256",
+              "signature": base64.b64encode(private_key.sign(digest)).decode("ascii"),
+          }).encode("utf-8")
+
+          def prepare_panel(root):
+              panel = root / "panel"
+              panel.mkdir()
+              (panel / "version.txt").write_text("0.1.7-test\n", encoding="utf-8")
+              (panel / "app.py").write_text("original-runtime\n", encoding="utf-8")
+              return panel
+
+          def capture_python_environment(snapshot):
+              target = snapshot / "python-environment.txt"
+              target.write_text("pip==1.0\n", encoding="utf-8")
+              return target
+
+          common_patches = [
+              patch.object(updater, "_require_elevated"),
+              patch.object(updater, "_detect_install_role", return_value=os.environ["PACKAGE_ROLE"]),
+              patch.object(updater, "_assert_no_unmanaged_windows_panel_process"),
+              patch.object(updater, "_create_runtime_backup", side_effect=lambda panel: panel.parent / "isolated-runtime-backup.zip"),
+              patch.object(updater, "_active_services", return_value=[]),
+              patch.object(updater, "_persistent_windows_tasks", return_value=[]),
+              patch.object(updater, "_install_package_dependencies", return_value={"sandbox": "dependency install mocked"}),
+              patch.object(updater, "_capture_python_environment", side_effect=capture_python_environment),
+              patch.object(updater, "_restore_python_environment"),
+              patch.object(updater, "_verify_services"),
+          ]
+
+          # Case 1: a failed post-update health check must restore the original files.
+          with tempfile.TemporaryDirectory(prefix="cn-updater-failed-health-") as temp:
+              root = Path(temp)
+              panel = prepare_panel(root)
+              state = root / "state"
+              with patch.object(updater, "_state_dir", return_value=state), \
+                   patch.object(updater, "_verify_runtime_health", side_effect=updater.UpdateError("injected sandbox health failure")):
+                  from contextlib import ExitStack
+                  with ExitStack() as stack:
+                      for item in common_patches:
+                          stack.enter_context(item)
+                      try:
+                          updater.apply_package(package, panel, signature=signature)
+                      except updater.UpdateError as exc:
+                          assert "injected sandbox health failure" in str(exc), str(exc)
+                      else:
+                          raise SystemExit("FAIL: injected health failure did not fail the update")
+              assert (panel / "version.txt").read_text(encoding="utf-8").strip() == "0.1.7-test"
+              assert (panel / "app.py").read_text(encoding="utf-8") == "original-runtime\n"
+              assert not (state / updater.UPDATE_JOURNAL).exists()
+              print("PASS: failed health check restored the original sandbox runtime")
+
+          # Case 2: install succeeds, then the production rollback command restores the snapshot.
+          with tempfile.TemporaryDirectory(prefix="cn-updater-rollback-") as temp:
+              root = Path(temp)
+              panel = prepare_panel(root)
+              state = root / "state"
+              with patch.object(updater, "_state_dir", return_value=state), \
+                   patch.object(updater, "_verify_runtime_health", return_value={"sandbox": "healthy"}):
+                  from contextlib import ExitStack
+                  with ExitStack() as stack:
+                      for item in common_patches:
+                          stack.enter_context(item)
+                      result = updater.apply_package(package, panel, signature=signature)
+                      assert result["status"] == "updated", result
+                      installed_version = (panel / "version.txt").read_text(encoding="utf-8").strip()
+                      assert installed_version != "0.1.7-test", installed_version
+                      assert (panel / "app.py").read_text(encoding="utf-8") != "original-runtime\n"
+                      rollback_result = updater.rollback(panel)
+                      assert rollback_result["status"] == "rolled_back", rollback_result
+                      assert (panel / "version.txt").read_text(encoding="utf-8").strip() == "0.1.7-test"
+                      assert (panel / "app.py").read_text(encoding="utf-8") == "original-runtime\n"
+                      assert not (state / updater.UPDATE_JOURNAL).exists()
+              print("PASS: production install and manual rollback restored the prior version and files")
+
+          print("PASS: isolated updater transaction checks completed for " +
+                os.environ["PACKAGE_ROLE"] + " / " + os.environ["PACKAGE_PLATFORM"])
+          PY
+
       - name: Upload validated package
         uses: actions/upload-artifact@v4
         with:
