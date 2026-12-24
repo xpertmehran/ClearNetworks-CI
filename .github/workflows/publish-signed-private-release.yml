@@ -94,7 +94,7 @@ jobs:
         with:
           repository: Clearnetworks/ClearNetworks
           ref: ${{ steps.provenance.outputs.source_sha }}
-          token: ${{ secrets.CLEARNETWORKS_SOURCE_READ_TOKEN }}
+          token: ${{ secrets.CLEARNETWORKS_RELEASE_TOKEN }}
           path: source
           persist-credentials: false
 
