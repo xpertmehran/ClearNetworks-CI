@@ -178,3 +178,4 @@ jobs:
 # 2026-12-24: validate Pillow-free SVG QR dependency remediation.
 # 2026-12-24: preserve PNG QR API via dependency-free Segno; rerun security matrix.
 # 2026-12-24: set Bandit threshold to high severity and high confidence as documented.
+# 2026-12-24: correct PNG signature assertion after Segno migration; rerun full matrix.
