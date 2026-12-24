@@ -126,7 +126,7 @@ jobs:
         with:
           repository: Clearnetworks/ClearNetworks
           ref: ${{ steps.provenance.outputs.source_sha }}
-          token: ${{ secrets.CLEARNETWORKS_RELEASE_TOKEN }}
+          token: ${{ secrets.CLEARNETWORKS_RELEASE_WRITE_TOKEN }}
           path: source
           persist-credentials: false
 
@@ -164,7 +164,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           repository: Clearnetworks/ClearNetworks
-          token: ${{ secrets.CLEARNETWORKS_RELEASE_TOKEN }}
+          token: ${{ secrets.CLEARNETWORKS_RELEASE_WRITE_TOKEN }}
           tag_name: ${{ inputs.release_tag || 'v0.1.11-test' }}
           target_commitish: ${{ steps.provenance.outputs.source_sha }}
           name: ClearNetworks ${{ inputs.release_tag || 'v0.1.11-test' }}
@@ -177,7 +177,7 @@ jobs:
 
       - name: Dispatch the private signing-only workflow
         env:
-          GH_TOKEN: ${{ secrets.CLEARNETWORKS_RELEASE_TOKEN }}
+          GH_TOKEN: ${{ secrets.CLEARNETWORKS_RELEASE_WRITE_TOKEN }}
           PUBLIC_RUN_ID: ${{ inputs.successful_public_ci_run_id || '51661294217' }}
           RELEASE_TAG: ${{ inputs.release_tag || 'v0.1.11-test' }}
         run: |
