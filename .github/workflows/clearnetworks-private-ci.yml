@@ -204,3 +204,5 @@ jobs:
 # Re-run public regression after isolating the read-only inspection contract from the revocation executor.
 
 # Add contract coverage for the full Master Gateway revocation ordering and evidence gates.
+
+# Confirm the revocation control link is rendered on Master Network Overview, not Worker-local routing.
