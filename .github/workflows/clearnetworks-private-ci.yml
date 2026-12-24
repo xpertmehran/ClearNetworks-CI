@@ -4,6 +4,7 @@ name: ClearNetworks private source CI
 # 2026-12-24: rerun after explicit Windows SQLite migration-test connection cleanup.
 # 2026-12-24: validate latest Gateway E2E runbook branch head.
 # 2026-12-24: rerun full matrix after patched Pillow and cryptography dependencies.
+# 2026-12-24: validate verifier default ref now targets feature/shared-destination-capacity.
 
 on:
   workflow_dispatch:
