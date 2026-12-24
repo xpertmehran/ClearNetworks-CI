@@ -321,6 +321,160 @@ jobs:
                 os.environ["PACKAGE_ROLE"] + " / " + os.environ["PACKAGE_PLATFORM"])
           PY
 
+      - name: Simulate abrupt process loss and verify restart recovery from the durable journal
+        working-directory: source
+        shell: bash
+        env:
+          PACKAGE_ROLE: ${{ matrix.role }}
+          PACKAGE_PLATFORM: ${{ matrix.platform }}
+        run: |
+          python - <<'PY'
+          import base64
+          import hashlib
+          import importlib.util
+          import json
+          import os
+          import tempfile
+          from pathlib import Path
+          from unittest.mock import patch
+          from cryptography.hazmat.primitives import serialization
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+          spec = importlib.util.spec_from_file_location(
+              "clearnetworks_update", "XrayPanel/tools/clearnetworks_update.py"
+          )
+          updater = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(updater)
+
+          package = Path("dist") / f"clearnetworks-{os.environ['PACKAGE_ROLE']}-{os.environ['PACKAGE_PLATFORM']}.zip"
+          private_key = Ed25519PrivateKey.generate()
+          updater.UPDATER_SIGNING_PUBLIC_KEY_PEM = private_key.public_key().public_bytes(
+              serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+          ).decode("ascii")
+          key_id = "public-ci-crash-recovery-key"
+          updater.UPDATER_SIGNING_KEY_ID = key_id
+          digest = hashlib.sha256(package.read_bytes()).digest()
+          signature = json.dumps({
+              "schema": 1, "algorithm": "Ed25519", "key_id": key_id,
+              "signed_content": "sha256",
+              "signature": base64.b64encode(private_key.sign(digest)).decode("ascii"),
+          }).encode("utf-8")
+
+          class SimulatedPowerLoss(BaseException):
+              pass
+
+          def prepare_panel(root):
+              panel = root / "panel"
+              panel.mkdir()
+              (panel / "version.txt").write_text("0.1.7-test\n", encoding="utf-8")
+              (panel / "app.py").write_text("original-runtime\n", encoding="utf-8")
+              return panel
+
+          def capture_python_environment(snapshot):
+              target = snapshot / "python-environment.txt"
+              target.write_text("pip==1.0\n", encoding="utf-8")
+              return target
+
+          common = [
+              patch.object(updater, "_require_elevated"),
+              patch.object(updater, "_detect_install_role", return_value=os.environ["PACKAGE_ROLE"]),
+              patch.object(updater, "_assert_no_unmanaged_windows_panel_process"),
+              patch.object(updater, "_create_runtime_backup", side_effect=lambda panel: panel.parent / "isolated-runtime-backup.zip"),
+              patch.object(updater, "_active_services", return_value=[]),
+              patch.object(updater, "_persistent_windows_tasks", return_value=[]),
+              patch.object(updater, "_install_package_dependencies", return_value={"sandbox": "dependency install mocked"}),
+              patch.object(updater, "_capture_python_environment", side_effect=capture_python_environment),
+              patch.object(updater, "_restore_python_environment"),
+              patch.object(updater, "_verify_services"),
+          ]
+
+          from contextlib import ExitStack
+
+          # Simulate hard process loss after one live file has been replaced during activation.
+          with tempfile.TemporaryDirectory(prefix="cn-updater-crash-activation-") as temp:
+              root = Path(temp)
+              panel = prepare_panel(root)
+              state = root / "state"
+              original_write = updater._write_atomic_from_file
+              writes = {"count": 0}
+              def crash_during_activation(target, source, mode=None):
+                  original_write(target, source, mode)
+                  writes["count"] += 1
+                  if writes["count"] == 1:
+                      raise SimulatedPowerLoss("simulated process termination during activation")
+              with patch.object(updater, "_state_dir", return_value=state), \
+                   patch.object(updater, "_verify_runtime_health", return_value={"sandbox": True}), \
+                   patch.object(updater, "_write_atomic_from_file", side_effect=crash_during_activation):
+                  with ExitStack() as stack:
+                      for item in common:
+                          stack.enter_context(item)
+                      try:
+                          updater.apply_package(package, panel, signature=signature)
+                      except SimulatedPowerLoss:
+                          pass
+                      else:
+                          raise SystemExit("FAIL: activation crash was not injected")
+              journal_path = state / updater.UPDATE_JOURNAL
+              assert journal_path.is_file(), "crash did not leave the durable update journal"
+              journal = json.loads(journal_path.read_text(encoding="utf-8"))
+              assert journal["phase"] == "activating", journal
+              with patch.object(updater, "_state_dir", return_value=state), \
+                   patch.object(updater, "_restore_python_environment"):
+                  recovered = updater.recover_interrupted_update(panel)
+              assert recovered["status"] == "interrupted_update_rolled_back", recovered
+              assert (panel / "version.txt").read_text(encoding="utf-8").strip() == "0.1.7-test"
+              assert (panel / "app.py").read_text(encoding="utf-8") == "original-runtime\n"
+              assert not journal_path.exists()
+              print("PASS: restart recovery restored prior files after abrupt loss during activation")
+
+          # Install normally, then simulate process loss halfway through rollback restoration.
+          with tempfile.TemporaryDirectory(prefix="cn-updater-crash-rollback-") as temp:
+              root = Path(temp)
+              panel = prepare_panel(root)
+              state = root / "state"
+              with patch.object(updater, "_state_dir", return_value=state), \
+                   patch.object(updater, "_verify_runtime_health", return_value={"sandbox": True}):
+                  with ExitStack() as stack:
+                      for item in common:
+                          stack.enter_context(item)
+                      installed = updater.apply_package(package, panel, signature=signature)
+                      assert installed["status"] == "updated", installed
+
+              original_write = updater._write_atomic_from_file
+              writes = {"count": 0}
+              def crash_during_rollback_restore(target, source, mode=None):
+                  original_write(target, source, mode)
+                  writes["count"] += 1
+                  if writes["count"] == 1:
+                      raise SimulatedPowerLoss("simulated process termination during rollback restore")
+              with patch.object(updater, "_state_dir", return_value=state), \
+                   patch.object(updater, "_write_atomic_from_file", side_effect=crash_during_rollback_restore):
+                  with ExitStack() as stack:
+                      for item in common:
+                          stack.enter_context(item)
+                      try:
+                          updater.rollback(panel)
+                      except SimulatedPowerLoss:
+                          pass
+                      else:
+                          raise SystemExit("FAIL: rollback crash was not injected")
+              journal_path = state / updater.UPDATE_JOURNAL
+              assert journal_path.is_file(), "rollback crash did not leave the durable journal"
+              journal = json.loads(journal_path.read_text(encoding="utf-8"))
+              assert journal["phase"] == "rollback_restoring", journal
+              with patch.object(updater, "_state_dir", return_value=state), \
+                   patch.object(updater, "_restore_python_environment"):
+                  recovered = updater.recover_interrupted_update(panel)
+              assert recovered["status"] == "interrupted_update_rolled_back", recovered
+              assert (panel / "version.txt").read_text(encoding="utf-8").strip() == "0.1.7-test"
+              assert (panel / "app.py").read_text(encoding="utf-8") == "original-runtime\n"
+              assert not journal_path.exists()
+              print("PASS: restart recovery completed interrupted rollback from its immutable snapshot")
+
+          print("PASS: abrupt-loss recovery verified for " +
+                os.environ["PACKAGE_ROLE"] + " / " + os.environ["PACKAGE_PLATFORM"])
+          PY
+
       - name: Upload validated package
         uses: actions/upload-artifact@v4
         with:
