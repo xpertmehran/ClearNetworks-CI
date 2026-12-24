@@ -184,3 +184,5 @@ jobs:
 # 2026-12-24: rerun after aligning both release workflows with audited cryptography.
 
 # 2026-12-24: full regression matrix after restoring ordinary ZIP backup defaults and Gateway runbook alignment.
+
+# 2026-12-24: validate ordinary ZIP integration-test updates on the Gateway branch.
