@@ -614,10 +614,19 @@ jobs:
                   assert check.testzip() is None
                   assert "XrayPanel/runtime.txt" in check.namelist()
               assert archive.read_bytes().startswith(b"PK"), "backup is not a plain ZIP archive"
-          restore_source = Path("XrayPanel/backup-tools/restore.py").read_text(encoding="utf-8")
-          assert 'if archive.suffix.lower() == ".cnbackup":' in restore_source
-          assert "decrypt_file(archive, decrypted, load_key(args.key_file))" in restore_source
-          print("PASS: new backups are ordinary ZIPs in the Plain remote; legacy .cnbackup restore remains supported")
+          restore_path = Path("XrayPanel/backup-tools/restore.py")
+          restore_source = restore_path.read_text(encoding="utf-8")
+          restore_tree = ast.parse(restore_source, filename=str(restore_path))
+          assert 'has_manifest = "restore_manifest.json" in names' in restore_source, (
+              "restore must continue accepting older manifest-less operational ZIP backups"
+          )
+          assert '"legacy_format": True' in restore_source, (
+              "manifest-less legacy ZIPs must be explicitly identified for compatibility handling"
+          )
+          assert "def _settings_from_panel_db" in restore_source, (
+              "legacy ZIP restore must retain SQLite-backed settings migration"
+          )
+          print("PASS: new backups are ordinary ZIPs in the Plain remote; older manifest-less ZIP restore remains supported")
           PY
 
       - name: Record package provenance
