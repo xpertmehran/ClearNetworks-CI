@@ -188,9 +188,9 @@ jobs:
                   names = [item.filename for item in infos]
                   if len(names) != len(set(names)):
                       raise SystemExit(f"Duplicate ZIP entries: {name}")
-                  if "manifest.json" not in names:
+                  if "clearnetworks-update-manifest.json" not in names:
                       raise SystemExit(f"Missing manifest: {name}")
-                  manifest = json.loads(archive.read("manifest.json").decode("utf-8-sig"))
+                  manifest = json.loads(archive.read("clearnetworks-update-manifest.json").decode("utf-8-sig"))
                   channel = "testing" if any(x in version for x in ("-test", "-beta", "-rc")) else "stable"
                   if (manifest.get("version"), manifest.get("channel"), manifest.get("platform"), manifest.get("role")) != (version, channel, platform, role):
                       raise SystemExit(f"Manifest mismatch: {name}")
