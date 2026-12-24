@@ -206,3 +206,5 @@ jobs:
 # Add contract coverage for the full Master Gateway revocation ordering and evidence gates.
 
 # Confirm the revocation control link is rendered on Master Network Overview, not Worker-local routing.
+
+# Verify one-active-revocation-per-pair concurrency guard and its terminal-state release behavior.
