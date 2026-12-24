@@ -701,3 +701,92 @@ jobs:
           print("PASS: snapshot integrity and path confinement verified for " +
                 os.environ["PACKAGE_ROLE"] + " / " + os.environ["PACKAGE_PLATFORM"])
           PY
+
+      - name: Verify pinned release trust anchor and fail-closed signature handling
+        working-directory: source
+        shell: bash
+        run: |
+          python - <<'PY'
+          import base64
+          import hashlib
+          import importlib.util
+          import json
+          import tempfile
+          from pathlib import Path
+
+          from cryptography.hazmat.primitives import serialization
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+
+          spec = importlib.util.spec_from_file_location(
+              "clearnetworks_update", "XrayPanel/tools/clearnetworks_update.py"
+          )
+          updater = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(updater)
+
+          pinned = serialization.load_pem_public_key(
+              updater.UPDATER_SIGNING_PUBLIC_KEY_PEM.encode("ascii")
+          )
+          assert isinstance(pinned, Ed25519PublicKey), "release trust anchor is not Ed25519"
+          assert updater.UPDATER_SIGNING_KEY_ID == "e3bca605d211b187", "unexpected pinned key ID"
+          assert len(updater.UPDATER_SIGNING_KEY_ID) == 16
+          print("PASS: production release trust anchor is a pinned Ed25519 public key")
+
+          with tempfile.TemporaryDirectory(prefix="cn-signature-trust-") as temp:
+              root = Path(temp)
+              package = root / "package.zip"
+              package.write_bytes(b"immutable-package-bytes")
+              original = package.read_bytes()
+
+              def rejected(label, envelope):
+                  try:
+                      updater._verify_package_signature(
+                          package, signature=json.dumps(envelope).encode("utf-8")
+                      )
+                  except updater.UpdateError:
+                      assert package.read_bytes() == original, label
+                      print("PASS: " + label)
+                  else:
+                      raise SystemExit("SECURITY FAILURE: accepted " + label)
+
+              rejected("unknown signing key ID", {
+                  "schema": 1, "algorithm": "Ed25519", "key_id": "0000000000000000",
+                  "signature": base64.b64encode(b"x" * 64).decode(), "signed_content": "sha256"
+              })
+
+              rejected("malformed signature envelope", {"schema": 999, "algorithm": "RSA"})
+              rejected("invalid base64 signature", {
+                  "schema": 1, "algorithm": "Ed25519",
+                  "key_id": updater.UPDATER_SIGNING_KEY_ID,
+                  "signature": "%%%not-base64%%%", "signed_content": "sha256"
+              })
+
+              unrelated = Ed25519PrivateKey.generate()
+              digest = hashlib.sha256(original).digest()
+              wrong_signature = unrelated.sign(digest)
+              rejected("signature from an untrusted private key", {
+                  "schema": 1, "algorithm": "Ed25519",
+                  "key_id": updater.UPDATER_SIGNING_KEY_ID,
+                  "signature": base64.b64encode(wrong_signature).decode(),
+                  "signed_content": "sha256"
+              })
+
+              rejected("unsupported signed-content mode", {
+                  "schema": 1, "algorithm": "Ed25519",
+                  "key_id": updater.UPDATER_SIGNING_KEY_ID,
+                  "signature": base64.b64encode(b"x" * 64).decode(),
+                  "signed_content": "unknown"
+              })
+
+              missing = root / "missing.zip"
+              missing.write_bytes(original)
+              try:
+                  updater._verify_package_signature(missing)
+              except updater.UpdateError as exc:
+                  assert "signature is missing" in str(exc).lower(), str(exc)
+                  assert missing.read_bytes() == original
+                  print("PASS: unsigned package rejected")
+              else:
+                  raise SystemExit("SECURITY FAILURE: unsigned package accepted")
+
+          print("PASS: pinned release signature trust tests completed")
+          PY
