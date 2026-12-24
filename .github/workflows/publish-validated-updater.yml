@@ -18,6 +18,11 @@ on:
         required: true
         type: string
         default: "v0.1.8-test"
+      signing_key_secret_name:
+        description: "Repository Actions secret name containing the Ed25519 PEM private key"
+        required: true
+        type: string
+        default: "CN_UPDATER_SIGNING_PRIVATE_KEY"
 
 permissions:
   actions: read
@@ -67,7 +72,8 @@ jobs:
       - name: Verify artifact provenance and sign with the pinned release key
         working-directory: source
         env:
-          CN_UPDATER_SIGNING_PRIVATE_KEY: ${{ secrets.CN_UPDATER_SIGNING_PRIVATE_KEY }}
+          CN_UPDATER_SIGNING_PRIVATE_KEY: ${{ secrets[inputs.signing_key_secret_name] }}
+          SIGNING_KEY_SECRET_NAME: ${{ inputs.signing_key_secret_name }}
           SOURCE_REF: ${{ inputs.source_ref }}
           RELEASE_TAG: ${{ inputs.release_tag }}
           VALIDATION_RUN_ID: ${{ inputs.validation_run_id }}
@@ -90,7 +96,8 @@ jobs:
           }
           pem = os.environ.get("CN_UPDATER_SIGNING_PRIVATE_KEY", "")
           if not pem:
-              raise SystemExit("CN_UPDATER_SIGNING_PRIVATE_KEY is required; refusing unsigned release")
+              secret_name = os.environ.get("SIGNING_KEY_SECRET_NAME", "CN_UPDATER_SIGNING_PRIVATE_KEY")
+              raise SystemExit(f"GitHub Actions secret '{secret_name}' is unavailable to this workflow; refusing unsigned release")
           key = serialization.load_pem_private_key(pem.encode("ascii"), password=None)
           if not isinstance(key, Ed25519PrivateKey):
               raise SystemExit("Release signing key must be Ed25519")
