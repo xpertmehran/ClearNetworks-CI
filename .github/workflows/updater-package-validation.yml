@@ -600,7 +600,7 @@ jobs:
           assert "ClearNetworks-*.zip" in source, "ZIP retention pattern missing"
           assert ".cnbackup" not in source, "new backup writer must not create encrypted legacy files"
 
-          namespace = {}
+          namespace = {"__file__": str(backup_path.resolve()), "__name__": "cn_backup_ci"}
           exec(compile(tree, str(backup_path), "exec"), namespace)
           with tempfile.TemporaryDirectory(prefix="cn-plain-backup-ci-") as temp:
               root = Path(temp)
