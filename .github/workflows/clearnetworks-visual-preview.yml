@@ -150,8 +150,6 @@ jobs:
 
                   routes = [
                       ("dashboard", "/"),
-                      ("network-overview", "/network-overview"),
-                      ("network-routing", "/network-routing"),
                       ("server-settings", "/server-settings"),
                       ("xray-config", "/xray-config"),
                       ("inbound-draft", "/inbound-draft"),
