@@ -112,11 +112,19 @@ jobs:
               async with async_playwright() as p:
                   browser = await p.chromium.launch()
                   page = await browser.new_page(viewport={"width": 1440, "height": 1000}, device_scale_factor=1)
-                  await page.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
-
-                  # The preview database is fresh on every run. Create a preview-only admin session.
+                  # Initialize the fresh preview database through /setup first.
+                  # If setup already exists, fall back to /login using the preview-only password.
+                  await page.goto(BASE + "/setup", wait_until="domcontentloaded", timeout=30000)
                   password = page.locator('input[name="password"]')
                   if await password.count():
+                      await password.first.fill("PreviewOnly-Temporary-2026!")
+                      await page.locator('form').first.evaluate("(form) => form.requestSubmit()")
+                      await page.wait_for_url(BASE + "/", timeout=15000)
+                  else:
+                      await page.goto(BASE + "/login", wait_until="domcontentloaded", timeout=30000)
+                      password = page.locator('input[name="password"]')
+                      if not await password.count():
+                          raise RuntimeError(f"Preview setup/login page did not expose a password field: {page.url}")
                       await password.first.fill("PreviewOnly-Temporary-2026!")
                       await page.locator('form').first.evaluate("(form) => form.requestSubmit()")
                       await page.wait_for_url(BASE + "/", timeout=15000)
