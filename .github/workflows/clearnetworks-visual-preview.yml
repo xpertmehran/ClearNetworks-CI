@@ -1,0 +1,166 @@
+name: ClearNetworks visual preview
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: "Private ClearNetworks branch, tag, or commit SHA"
+        required: true
+        type: string
+        default: "feature/enterprise-panel-redesign"
+
+permissions:
+  contents: read
+
+jobs:
+  visual-preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout private ClearNetworks source
+        uses: actions/checkout@v4
+        with:
+          repository: Clearnetworks/ClearNetworks
+          ref: ${{ inputs.source_ref }}
+          token: ${{ secrets.CLEARNETWORKS_SOURCE_READ_TOKEN }}
+          path: source
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install application and browser dependencies
+        working-directory: source
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+
+      - name: Start isolated panel and capture desktop/mobile previews
+        working-directory: source
+        env:
+          CN_PANEL_DIR: ${{ runner.temp }}/clearnetworks-preview
+          CN_PANEL_DB: ${{ runner.temp }}/clearnetworks-preview/preview.db
+          CN_XRAY_DIR: ${{ runner.temp }}/clearnetworks-preview/fake-xray
+          CN_XRAY_BIN: ${{ runner.temp }}/clearnetworks-preview/fake-xray/xray
+          CN_XRAY_CONFIG: ${{ runner.temp }}/clearnetworks-preview/fake-xray/config.json
+          CN_PANEL_HOST: 127.0.0.1
+          CN_PANEL_PORT: "8765"
+        run: |
+          python - <<'PY'
+          import os, subprocess, sys, time, urllib.request
+          from pathlib import Path
+
+          root = Path(os.environ["CN_PANEL_DIR"])
+          root.mkdir(parents=True, exist_ok=True)
+          (root / "fake-xray").mkdir(parents=True, exist_ok=True)
+          server = subprocess.Popen(
+              [sys.executable, "-c",
+               "from waitress import serve; from XrayPanel.app import app; serve(app, host='127.0.0.1', port=8765, threads=4)"],
+              cwd=os.getcwd(),
+              env=os.environ.copy(),
+              stdout=open(root / "preview-server.log", "w"),
+              stderr=subprocess.STDOUT,
+          )
+          try:
+              ready = False
+              for _ in range(60):
+                  if server.poll() is not None:
+                      raise RuntimeError("Preview server exited before becoming ready")
+                  try:
+                      urllib.request.urlopen("http://127.0.0.1:8765/", timeout=2)
+                      ready = True
+                      break
+                  except Exception:
+                      time.sleep(1)
+              if not ready:
+                  raise RuntimeError("Preview server did not become ready")
+              Path(os.environ["GITHUB_ENV"]).write_text(
+                  "CN_PREVIEW_SERVER_PID=" + str(server.pid) + "\n",
+                  encoding="utf-8"
+              )
+          except Exception:
+              server.terminate()
+              raise
+          PY
+
+          mkdir -p preview-artifacts
+          cat > capture_preview.py <<'PY'
+          import asyncio, os
+          from pathlib import Path
+          from playwright.async_api import async_playwright
+
+          BASE = "http://127.0.0.1:8765"
+          OUT = Path("preview-artifacts")
+          OUT.mkdir(exist_ok=True)
+
+          async def main():
+              async with async_playwright() as p:
+                  browser = await p.chromium.launch()
+                  page = await browser.new_page(viewport={"width": 1440, "height": 1000}, device_scale_factor=1)
+                  await page.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                  await page.wait_for_timeout(1200)
+
+                  password = page.locator('input[name="password"]')
+                  if await password.count():
+                      await password.first.fill("PreviewOnly-Temporary-2026!")
+                      await page.locator('button').first.click()
+                      await page.wait_for_load_state("domcontentloaded")
+                      await page.wait_for_timeout(1000)
+
+                  # If the app presents the login form after first-run setup, sign in with the isolated preview credential.
+                  password = page.locator('input[name="password"]')
+                  if await password.count():
+                      await password.first.fill("PreviewOnly-Temporary-2026!")
+                      await page.locator('button').first.click()
+                      await page.wait_for_load_state("domcontentloaded")
+                      await page.wait_for_timeout(1000)
+
+                  routes = [
+                      ("dashboard", "/"),
+                      ("network-overview", "/network-overview"),
+                      ("network-routing", "/network-routing"),
+                      ("server-settings", "/server-settings"),
+                      ("xray-config", "/xray-config"),
+                      ("inbound-draft", "/inbound-draft"),
+                      ("config-manager", "/config-manager"),
+                  ]
+                  results = []
+                  for name, route in routes:
+                      response = await page.goto(BASE + route, wait_until="domcontentloaded", timeout=30000)
+                      await page.wait_for_timeout(900)
+                      status = response.status if response else 0
+                      await page.screenshot(path=str(OUT / f"{name}-desktop.png"), full_page=True)
+                      results.append(f"{name}: HTTP {status}")
+                  await page.set_viewport_size({"width": 390, "height": 844})
+                  response = await page.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                  await page.wait_for_timeout(1000)
+                  await page.screenshot(path=str(OUT / "dashboard-mobile.png"), full_page=True)
+                  results.append(f"dashboard-mobile: HTTP {response.status if response else 0}")
+                  (OUT / "preview-status.txt").write_text("\n".join(results) + "\n", encoding="utf-8")
+                  await browser.close()
+
+          asyncio.run(main())
+          PY
+          python capture_preview.py
+
+      - name: Stop isolated preview server
+        if: always()
+        run: |
+          if [ -n "${CN_PREVIEW_SERVER_PID:-}" ]; then
+            kill "$CN_PREVIEW_SERVER_PID" 2>/dev/null || true
+          fi
+
+      - name: Upload visual preview screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: clearnetworks-enterprise-visual-preview
+          path: |
+            source/preview-artifacts/
+            ${{ runner.temp }}/clearnetworks-preview/preview-server.log
+          if-no-files-found: warn
+          retention-days: 3
