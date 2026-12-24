@@ -90,14 +90,17 @@ jobs:
             --channel "$CHANNEL" \
             --role "$PACKAGE_ROLE"
 
-      - name: Verify package archive integrity
+      - name: Verify ZIP and manifest using the production updater parser
         working-directory: source
         shell: bash
         env:
+          RELEASE_TAG: ${{ inputs.release_tag || 'v0.1.8-test' }}
           PACKAGE_ROLE: ${{ matrix.role }}
           PACKAGE_PLATFORM: ${{ matrix.platform }}
         run: |
           python - <<'PY'
+          import importlib.util
+          import json
           import os
           import zipfile
           from pathlib import Path
@@ -109,10 +112,97 @@ jobs:
               bad_member = archive.testzip()
               if bad_member:
                   raise SystemExit(f"Corrupt ZIP member: {bad_member}")
-              members = archive.namelist()
-              if not members:
-                  raise SystemExit("Package archive is empty")
-              print(f"OK: {package} ({package.stat().st_size} bytes, {len(members)} entries)")
+
+          spec = importlib.util.spec_from_file_location(
+              "clearnetworks_update", "XrayPanel/tools/clearnetworks_update.py"
+          )
+          updater = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(updater)
+          manifest, payload = updater.inspect_package(package)
+
+          expected_version = os.environ["RELEASE_TAG"].removeprefix("v")
+          expected_channel = "testing" if any(x in expected_version for x in ("-test", "-beta", "-rc")) else "stable"
+          expected_role = os.environ["PACKAGE_ROLE"]
+          expected_platform = os.environ["PACKAGE_PLATFORM"]
+          assert manifest["schema"] == 1, manifest
+          assert manifest["version"] == expected_version, manifest
+          assert manifest["channel"] == expected_channel, manifest
+          assert manifest["role"] == expected_role, manifest
+          assert manifest["platform"] == expected_platform, manifest
+          assert payload, "Manifest resolved to an empty payload"
+          assert "version.txt" in payload, "version.txt missing from payload"
+          assert "updater-dependencies/requirements.txt" in payload, "Pinned updater requirements missing"
+          print(json.dumps({
+              "manifest": "valid",
+              "version": manifest["version"],
+              "channel": manifest["channel"],
+              "role": manifest["role"],
+              "platform": manifest["platform"],
+              "payload_files": len(payload),
+              "sha256_entries": "all verified by production parser"
+          }, indent=2))
+          PY
+
+      - name: Verify Ed25519 acceptance and tamper rejection (ephemeral test key)
+        working-directory: source
+        shell: bash
+        env:
+          PACKAGE_ROLE: ${{ matrix.role }}
+          PACKAGE_PLATFORM: ${{ matrix.platform }}
+        run: |
+          python - <<'PY'
+          import base64
+          import hashlib
+          import importlib.util
+          import json
+          import os
+          import tempfile
+          import zipfile
+          from pathlib import Path
+          from cryptography.hazmat.primitives import serialization
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+          spec = importlib.util.spec_from_file_location(
+              "clearnetworks_update", "XrayPanel/tools/clearnetworks_update.py"
+          )
+          updater = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(updater)
+
+          package = Path("dist") / f"clearnetworks-{os.environ['PACKAGE_ROLE']}-{os.environ['PACKAGE_PLATFORM']}.zip"
+          private_key = Ed25519PrivateKey.generate()
+          public_pem = private_key.public_key().public_bytes(
+              serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+          ).decode("ascii")
+          test_key_id = "public-ci-ephemeral-key"
+          updater.UPDATER_SIGNING_PUBLIC_KEY_PEM = public_pem
+          updater.UPDATER_SIGNING_KEY_ID = test_key_id
+
+          digest = hashlib.sha256(package.read_bytes()).digest()
+          envelope = {
+              "schema": 1,
+              "algorithm": "Ed25519",
+              "key_id": test_key_id,
+              "signed_content": "sha256",
+              "signature": base64.b64encode(private_key.sign(digest)).decode("ascii")
+          }
+          updater._verify_package_signature(package, signature=json.dumps(envelope).encode("utf-8"))
+
+          with tempfile.TemporaryDirectory() as temp_dir:
+              tampered = Path(temp_dir) / "tampered.zip"
+              with zipfile.ZipFile(package, "r") as source, zipfile.ZipFile(tampered, "w") as target:
+                  for item in source.infolist():
+                      data = source.read(item.filename)
+                      if item.filename.startswith("payload/") and data:
+                          data = data + b"tampered"
+                          target.writestr(item, data)
+                      else:
+                          target.writestr(item, data)
+              try:
+                  updater._verify_package_signature(tampered, signature=json.dumps(envelope).encode("utf-8"))
+              except updater.UpdateError:
+                  print("OK: Ed25519 verifier accepts valid signature and rejects modified archive")
+              else:
+                  raise SystemExit("SECURITY FAILURE: modified archive was accepted")
           PY
 
       - name: Upload validated package
