@@ -7,7 +7,7 @@ on:
         description: "Existing testing release tag to verify"
         required: true
         type: string
-        default: "v0.1.11-test"
+        default: "v0.1.12-test"
       publish:
         description: "Set true only after explicit approval to publish"
         required: true
@@ -40,8 +40,8 @@ jobs:
           owner = "Clearnetworks"
           repo = "ClearNetworks"
           tag = os.environ["RELEASE_TAG"]
-          if tag != "v0.1.11-test":
-              raise SystemExit("This guarded finalizer is restricted to v0.1.11-test.")
+          if tag != "v0.1.12-test":
+              raise SystemExit("This guarded finalizer is restricted to v0.1.12-test.")
           token = os.environ.get("GH_RELEASE_TOKEN", "")
           if not token:
               raise SystemExit("Release write token is unavailable; refusing to continue.")
