@@ -427,7 +427,7 @@ jobs:
                   repeated = updater.recover_interrupted_update(panel)
               assert repeated["status"] == "no_interrupted_update", repeated
               assert (panel / "version.txt").read_text(encoding="utf-8").strip() == "0.1.7-test"
-              assert (panel / "app.py").read_text(encoding="utf-8") == "original-runtime\\n"
+              assert (panel / "app.py").read_text(encoding="utf-8") == "original-runtime\n"
               print("PASS: activation recovery is idempotent; second recovery made no changes")
               print("PASS: restart recovery restored prior files after loss at the activation journal boundary")
 
@@ -471,10 +471,11 @@ jobs:
               assert (panel / "version.txt").read_text(encoding="utf-8").strip() == "0.1.7-test"
               assert (panel / "app.py").read_text(encoding="utf-8") == "original-runtime\n"
               assert not journal_path.exists()
-              repeated = updater.recover_interrupted_update(panel)
+              with patch.object(updater, "_state_dir", return_value=state):
+                  repeated = updater.recover_interrupted_update(panel)
               assert repeated["status"] == "no_interrupted_update", repeated
               assert (panel / "version.txt").read_text(encoding="utf-8").strip() == "0.1.7-test"
-              assert (panel / "app.py").read_text(encoding="utf-8") == "original-runtime\\n"
+              assert (panel / "app.py").read_text(encoding="utf-8") == "original-runtime\n"
               print("PASS: rollback recovery is idempotent; second recovery made no changes")
               print("PASS: restart recovery completed rollback after loss at the rollback journal boundary")
 
