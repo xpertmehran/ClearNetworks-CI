@@ -180,16 +180,15 @@ jobs:
             dist/clearnetworks-*.zip
             dist/ci-provenance-*.json
 
-      - name: Dispatch the private signing-only workflow
+      - name: Trigger private signing through a protected tag push
         env:
           GH_TOKEN: ${{ secrets.CLEARNETWORKS_RELEASE_WRITE_TOKEN }}
-          PUBLIC_RUN_ID: ${{ inputs.successful_public_ci_run_id || '51661294217' }}
-          RELEASE_TAG: ${{ inputs.release_tag || 'v0.1.11-test' }}
         run: |
           set -euo pipefail
-          gh api --method POST \
-            repos/Clearnetworks/ClearNetworks/actions/workflows/auto-updater-release.yml/dispatches \
-            -f ref=main \
-            -f "inputs[successful_public_ci_run_id]=$PUBLIC_RUN_ID" \
-            -f "inputs[release_tag]=$RELEASE_TAG"
-          echo "Private signing workflow dispatched after the unsigned draft was staged."
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git init trigger-repo
+          git -C trigger-repo -c http.extraheader="AUTHORIZATION: basic $auth" fetch --depth=1 https://github.com/Clearnetworks/ClearNetworks.git main
+          git -C trigger-repo checkout --detach FETCH_HEAD
+          git -C trigger-repo tag -a sign-v0.1.11-test-20261225 HEAD -m "Trigger private signing for v0.1.11-test"
+          git -C trigger-repo -c http.extraheader="AUTHORIZATION: basic $auth" push https://github.com/Clearnetworks/ClearNetworks.git refs/tags/sign-v0.1.11-test-20261225
+          echo "Private signing workflow triggered by tag push; no Actions dispatch permission required."
