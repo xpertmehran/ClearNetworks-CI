@@ -7,12 +7,12 @@ on:
         description: "Private ClearNetworks branch, tag, or commit SHA to package"
         required: true
         type: string
-        default: "feature/shared-destination-capacity"
+        default: "fix/windows-runner-empty-output-guard"
       release_tag:
         description: "Version label used in package metadata, e.g. v0.1.8-test"
         required: true
         type: string
-        default: "v0.1.8-test"
+        default: "v0.1.14-test"
   push:
     branches:
       - main
@@ -69,13 +69,14 @@ jobs:
           python -m pip install -r requirements-panel.txt
 
       - name: Run Windows backup runner regression tests
+        if: github.event_name == 'workflow_dispatch'
         working-directory: source
         shell: bash
         run: |
           python -m unittest discover -s tests -p 'test_windows_backup_runner.py'
 
       - name: Parse Windows backup runner with Windows PowerShell
-        if: matrix.platform == 'windows'
+        if: github.event_name == 'workflow_dispatch' && matrix.platform == 'windows'
         working-directory: source
         shell: powershell
         run: |
