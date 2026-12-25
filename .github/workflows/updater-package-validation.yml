@@ -68,6 +68,30 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-panel.txt
 
+      - name: Run Windows backup runner regression tests
+        working-directory: source
+        shell: bash
+        run: |
+          python -m unittest discover -s tests -p 'test_windows_backup_runner.py'
+
+      - name: Parse Windows backup runner with Windows PowerShell
+        if: matrix.platform == 'windows'
+        working-directory: source
+        shell: powershell
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $PWD 'XrayPanel/run-backup.ps1'),
+            [ref]$tokens,
+            [ref]$errors
+          ) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | Format-List
+            exit 1
+          }
+          Write-Host 'PASS: Windows backup runner parses in Windows PowerShell 5.1'
+
       - name: Build updater package
         working-directory: source
         shell: bash
