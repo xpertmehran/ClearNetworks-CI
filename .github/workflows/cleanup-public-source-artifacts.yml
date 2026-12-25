@@ -1,10 +1,10 @@
-name: Cleanup public ClearNetworks source package artifacts
+name: Cleanup public ClearNetworks artifacts
 
 on:
   workflow_dispatch:
     inputs:
       confirm_delete:
-        description: "Set true to permanently delete only public updater package artifacts"
+        description: "Set true to permanently delete public updater package and visual preview artifacts"
         required: true
         type: boolean
         default: false
@@ -20,7 +20,7 @@ jobs:
   cleanup:
     runs-on: ubuntu-latest
     steps:
-      - name: Delete only updater package artifacts
+      - name: Delete selected public artifacts
         uses: actions/github-script@v7
         env:
           CONFIRM_DELETE: ${{ inputs.confirm_delete }}
@@ -39,7 +39,8 @@ jobs:
               "validated-updater-master-linux",
               "validated-updater-master-windows",
               "validated-updater-worker-linux",
-              "validated-updater-worker-windows"
+              "validated-updater-worker-windows",
+              "clearnetworks-enterprise-visual-preview"
             ]);
 
             const artifacts = await github.paginate(
@@ -48,7 +49,7 @@ jobs:
             );
             const targets = artifacts.filter(a => allowedNames.has(a.name));
 
-            core.info(`Found ${targets.length} matching package artifacts out of ${artifacts.length} total.`);
+            core.info(`Found ${targets.length} matching artifacts out of ${artifacts.length} total.`);
             for (const artifact of targets) {
               core.info(`Deleting ${artifact.name} (ID ${artifact.id}, expired=${artifact.expired})`);
               await github.rest.actions.deleteArtifact({
@@ -58,8 +59,7 @@ jobs:
               });
             }
 
-            core.summary
-              .addHeading("Public source-package artifact cleanup")
-              .addText(`Deleted ${targets.length} updater package artifacts. Visual preview artifacts were not selected.`)
-              .write();
+            core.summary.addHeading("Public ClearNetworks artifact cleanup");
+            core.summary.addRaw(`Deleted ${targets.length} selected updater package and visual preview artifacts.`);
+            await core.summary.write();
             core.info("Cleanup complete.");
