@@ -1,0 +1,65 @@
+name: Cleanup public ClearNetworks source package artifacts
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_delete:
+        description: "Set true to permanently delete only public updater package artifacts"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  actions: write
+
+concurrency:
+  group: cleanup-public-source-artifacts
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete only updater package artifacts
+        uses: actions/github-script@v7
+        env:
+          CONFIRM_DELETE: ${{ inputs.confirm_delete }}
+        with:
+          script: |
+            if (process.env.CONFIRM_DELETE !== "true") {
+              core.setFailed("Deletion not confirmed. Re-run manually and set confirm_delete=true.");
+              return;
+            }
+
+            const allowedNames = new Set([
+              "unsigned-updater-master-linux",
+              "unsigned-updater-master-windows",
+              "unsigned-updater-worker-linux",
+              "unsigned-updater-worker-windows",
+              "validated-updater-master-linux",
+              "validated-updater-master-windows",
+              "validated-updater-worker-linux",
+              "validated-updater-worker-windows"
+            ]);
+
+            const artifacts = await github.paginate(
+              github.rest.actions.listArtifactsForRepo,
+              { owner: context.repo.owner, repo: context.repo.repo, per_page: 100 }
+            );
+            const targets = artifacts.filter(a => allowedNames.has(a.name));
+
+            core.info(`Found ${targets.length} matching package artifacts out of ${artifacts.length} total.`);
+            for (const artifact of targets) {
+              core.info(`Deleting ${artifact.name} (ID ${artifact.id}, expired=${artifact.expired})`);
+              await github.rest.actions.deleteArtifact({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                artifact_id: artifact.id
+              });
+            }
+
+            core.summary
+              .addHeading("Public source-package artifact cleanup")
+              .addText(`Deleted ${targets.length} updater package artifacts. Visual preview artifacts were not selected.`)
+              .write();
+            core.info("Cleanup complete.");
