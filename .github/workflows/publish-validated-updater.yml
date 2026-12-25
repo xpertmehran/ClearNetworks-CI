@@ -120,8 +120,10 @@ jobs:
               provenance = json.loads(provenance_path.read_text(encoding="utf-8"))
               if provenance.get("repository") != "Clearnetworks/ClearNetworks":
                   raise SystemExit(f"Unexpected source repository in {provenance_path.name}")
-              if provenance.get("source_ref") != os.environ["SOURCE_REF"] or provenance.get("source_sha") != os.environ["SOURCE_REF"]:
+              if provenance.get("source_sha") != os.environ["SOURCE_REF"]:
                   raise SystemExit(f"Source SHA mismatch in {provenance_path.name}")
+              if not isinstance(provenance.get("source_ref"), str) or not provenance["source_ref"].strip():
+                  raise SystemExit(f"Missing source branch/ref in {provenance_path.name}")
               if str(provenance.get("public_ci_run_id")) != os.environ["VALIDATION_RUN_ID"]:
                   raise SystemExit(f"Public CI run ID mismatch in {provenance_path.name}")
               if provenance.get("release_tag") != os.environ["RELEASE_TAG"]:
